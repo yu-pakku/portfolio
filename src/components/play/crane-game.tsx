@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   FlatArm,
@@ -11,11 +12,16 @@ import {
 import { PrizeCard } from "@/components/play/prize-card";
 import { PrizeInfo } from "@/components/play/prize-info";
 import { PrizeList } from "@/components/play/prize-list";
-import { useSound } from "@/components/options/options-provider";
+import { useGlassLayout } from "@/components/play/use-glass-layout";
+import { useReducedEffects, useSound } from "@/components/options/options-provider";
 import { lotCount, lotOf, lotRange, useLotSize } from "@/lib/lots";
 import { addCollected } from "@/lib/save-data";
 import { useCollected } from "@/lib/use-collected";
+import { useWebGL } from "@/lib/webgl";
 import type { Work } from "@/types/work";
+
+/** ガラスの中の 3D。読み込み中も 2D 表示のまま操作できる */
+const CraneScene = dynamic(() => import("@/components/play/crane-scene"), { ssr: false });
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -32,6 +38,15 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const play = useSound();
   const collected = useCollected();
   const lotSize = useLotSize();
+  const webgl = useWebGL();
+  const reducedEffects = useReducedEffects();
+  /** 3D で表示するか。WebGL が使えない・演出オフ・「視差効果を減らす」では 2D のまま */
+  const use3D = webgl && !reducedEffects;
+  /** 3D の最初の1枚を描き終えたか。それまでは 2D 表示を見せておく */
+  const [sceneReady, setSceneReady] = useState(false);
+  const show3D = use3D && sceneReady;
+  const onSceneReady = useCallback(() => setSceneReady(true), []);
+  const glassRef = useRef<HTMLDivElement>(null);
 
   /** 選択中の作品（全体の番号）。ロットはここから決まる */
   const [selected, setSelected] = useState(0);
@@ -46,6 +61,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const { start, end } = lotRange(lot, lotSize, total);
   const position = selected - start;
   const work = works[selected];
+  const layout = useGlassLayout(glassRef, `${start}-${end}`);
 
   const select = useCallback(
     (index: number) => {
@@ -118,23 +134,43 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
 
           {/* ガラスの中と、右側の STOCK パネル */}
           <div className="flex gap-3 bg-[linear-gradient(90deg,#0b0b0c_0%,#1d1d20_2%,#161618_50%,#1e1e21_98%,#0a0a0b_100%)] px-3 pt-2.5">
-            <div className="relative h-[340px] flex-1 overflow-hidden rounded-[2px] bg-[linear-gradient(180deg,#f6f3ee_0%,#e8e3db_45%,#d7d1c7_78%,#c8c1b5_100%)] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06),inset_0_20px_40px_rgba(255,255,255,0.6)] max-md:h-[260px]">
-              <FlatGlassBackdrop />
+            <div
+              ref={glassRef}
+              className="relative h-[340px] flex-1 overflow-hidden rounded-[2px] bg-[linear-gradient(180deg,#f6f3ee_0%,#e8e3db_45%,#d7d1c7_78%,#c8c1b5_100%)] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06),inset_0_20px_40px_rgba(255,255,255,0.6)] max-md:h-[260px]"
+            >
+              {use3D && layout && work && (
+                <div
+                  className={`absolute inset-0 transition-opacity duration-500 ${show3D ? "opacity-100" : "opacity-0"}`}
+                >
+                  <CraneScene
+                    layout={layout}
+                    works={works}
+                    selectedSlug={work.slug}
+                    collected={collected}
+                    onReady={onSceneReady}
+                  />
+                </div>
+              )}
+              <FlatGlassBackdrop hidden={show3D} />
               {/* 景品台。列数（--lot）は lots.ts の LOT_SIZE と合わせる */}
               <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 md:[--lot:6]">
-                <FlatStand />
-                <FlatArm position={position} />
-                <div className="absolute inset-x-0 bottom-5.5 max-md:bottom-4">
+                <FlatStand hidden={show3D} />
+                {!show3D && <FlatArm position={position} />}
+                <div
+                  data-measure="shelf"
+                  className="absolute inset-x-0 bottom-5.5 max-md:bottom-4"
+                >
                   <PrizeList
                     works={works.slice(start, end)}
                     start={start}
                     selected={selected}
                     collected={collected}
                     onSelect={select}
+                    overlay={show3D}
                   />
                 </div>
               </div>
-              <FlatGlassReflection />
+              {!show3D && <FlatGlassReflection />}
             </div>
 
             <div className="flex w-[92px] flex-col items-center justify-center gap-3.5 rounded-[2px] bg-[linear-gradient(180deg,#1f1f22,#141416)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] max-md:hidden">

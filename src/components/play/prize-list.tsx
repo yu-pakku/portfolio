@@ -18,6 +18,11 @@ type PrizeListProps = {
   selected: number;
   collected: readonly string[];
   onSelect: (index: number) => void;
+  /**
+   * 3D の景品の上に重ねるとき true。見た目は 3D が描くので、ボタンの中身は
+   * 透明にして（大きさは保つ）、フォーカスと選択の枠だけを見せる。
+   */
+  overlay?: boolean;
 };
 
 /**
@@ -30,6 +35,7 @@ export function PrizeList({
   selected,
   collected,
   onSelect,
+  overlay = false,
 }: PrizeListProps) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -60,15 +66,23 @@ export function PrizeList({
                 buttons.current[position] = element;
               }}
               type="button"
+              data-prize={work.slug}
               aria-pressed={isSelected}
               aria-label={`${work.title}${isCollected ? "（獲得済み）" : ""}`}
               tabIndex={isSelected ? 0 : -1}
               onClick={() => onSelect(index)}
               onKeyDown={(event) => moveFocus(event, position)}
-              style={{ rotate: TILTS[position % TILTS.length] }}
-              className="focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] bg-[linear-gradient(90deg,#e7e5e0,#ffffff_40%,#efeee9)] px-1.5 pt-1.5 pb-2 text-left shadow-[5px_12px_16px_rgba(60,50,40,0.28),inset_0_1px_0_#ffffff] outline-offset-4 focus-visible:outline-1 aria-pressed:ring-2"
+              // 3D では箱の向きを 3D 側で付ける（DOM を回すと測った位置がずれる）
+              style={overlay ? undefined : { rotate: TILTS[position % TILTS.length] }}
+              className={`focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-4 focus-visible:outline-1 aria-pressed:ring-2 ${
+                overlay
+                  ? "bg-transparent"
+                  : "bg-[linear-gradient(90deg,#e7e5e0,#ffffff_40%,#efeee9)] shadow-[5px_12px_16px_rgba(60,50,40,0.28),inset_0_1px_0_#ffffff]"
+              }`}
             >
-              <span className="relative block overflow-hidden">
+              <span
+                className={`relative block overflow-hidden ${overlay ? "invisible" : ""}`}
+              >
                 <Image
                   src={textureSrc(work)}
                   alt=""
@@ -80,7 +94,9 @@ export function PrizeList({
                 {/* 箱の窓のフィルムに映る光 */}
                 <span className="absolute inset-0 bg-[linear-gradient(125deg,rgba(255,255,255,0.35)_0%,rgba(255,255,255,0)_40%)]" />
               </span>
-              <span className="mt-1.5 flex items-center justify-between gap-1">
+              <span
+                className={`mt-1.5 flex items-center justify-between gap-1 ${overlay ? "invisible" : ""}`}
+              >
                 <span className="text-foreground truncate font-sans text-[8px] tracking-[0.1em]">
                   {prizeLabel(work)}
                 </span>
