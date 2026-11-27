@@ -1,7 +1,7 @@
 "use client";
 
 import { Environment, Lightformer, RoundedBox } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import {
@@ -16,7 +16,8 @@ import {
   Vector2,
   Vector3,
 } from "three";
-import type { DirectionalLight } from "three";
+import type { DirectionalLight, Group, Mesh, MeshBasicMaterial } from "three";
+import type { CraneController, CraneState } from "@/components/play/crane-controller";
 import { drawPrizeFace, loadImage } from "@/components/play/prize-face";
 import type { GlassLayout } from "@/components/play/use-glass-layout";
 import { prizeLabel, textureSrc } from "@/data/works";
@@ -110,12 +111,15 @@ type World = {
   shelf: number;
   chute: { left: number; right: number; top: number };
   prizes: Prize[];
+  /** スロット 0（左端の景品の真上）の x と、隣の景品までの間隔 */
+  slotOrigin: number;
+  slotSpacing: number;
   /** 狭い画面ではアームを小さくする（2D 表示の scale-75 と合わせる） */
   armScale: number;
 };
 
 /** DOM の画素位置を、景品の正面（z = 0 の面）の 3D 座標に置き換える */
-function createWorld(layout: GlassLayout): World {
+function createWorld(layout: GlassLayout, columns: number): World {
   const { width, height } = layout;
   const rig = cameraFor(layout);
   const camera = createCamera(rig, width / height);
@@ -135,6 +139,28 @@ function createWorld(layout: GlassLayout): World {
   const right = xAt(width);
   const px = (right - left) / width;
 
+  const prizes = layout.prizes.map(({ slug, rect }) => {
+    const boxLeft = xAt(rect.left);
+    const boxRight = xAt(rect.left + rect.width);
+    const bottom = yAt(rect.top + rect.height);
+    const boxWidth = boxRight - boxLeft;
+    return {
+      slug,
+      x: (boxLeft + boxRight) / 2,
+      bottom,
+      width: boxWidth,
+      height: yAt(rect.top) - bottom,
+      depth: boxWidth * BOX_DEPTH_RATIO,
+      pixelWidth: rect.width,
+      pixelHeight: rect.height,
+    };
+  });
+  const standLeft = xAt(layout.stand.left);
+  const standWidth = xAt(layout.stand.left + layout.stand.width) - standLeft;
+  // 景品が2個以上なら実際の間隔、1個だけなら景品台を列数で割った間隔
+  const slotSpacing =
+    prizes.length > 1 ? prizes[1].x - prizes[0].x : standWidth / Math.max(1, columns);
+
   return {
     camera: rig,
     px,
@@ -142,29 +168,16 @@ function createWorld(layout: GlassLayout): World {
     right,
     top: yAt(0),
     bottom: yAt(height),
-    standLeft: xAt(layout.stand.left),
+    standLeft,
     shelf: yAt(layout.shelfBottom),
     chute: {
       left: xAt(layout.chute.left),
       right: xAt(layout.chute.left + layout.chute.width),
       top: yAt(layout.chute.top),
     },
-    prizes: layout.prizes.map(({ slug, rect }) => {
-      const boxLeft = xAt(rect.left);
-      const boxRight = xAt(rect.left + rect.width);
-      const bottom = yAt(rect.top + rect.height);
-      const boxWidth = boxRight - boxLeft;
-      return {
-        slug,
-        x: (boxLeft + boxRight) / 2,
-        bottom,
-        width: boxWidth,
-        height: yAt(rect.top) - bottom,
-        depth: boxWidth * BOX_DEPTH_RATIO,
-        pixelWidth: rect.width,
-        pixelHeight: rect.height,
-      };
-    }),
+    prizes,
+    slotOrigin: prizes[0]?.x ?? standLeft + slotSpacing / 2,
+    slotSpacing,
     armScale: height < 300 ? 0.75 : 1,
   };
 }
@@ -173,8 +186,10 @@ type CraneSceneProps = {
   layout: GlassLayout;
   /** 全作品（画像はロットを入れ替えても読み直さないよう、最初にまとめて読む） */
   works: readonly Work[];
-  /** 選択中の作品 */
-  selectedSlug: string;
+  /** 1ロットの列数（景品が1個だけのロットで、並びの間隔を決める） */
+  columns: number;
+  /** アームの動き */
+  controller: CraneController;
   /** 獲得済みの作品（箱に小さな印を付ける） */
   collected: readonly string[];
   /** 景品の画像を読み込み、最初の1枚を描いたら呼ぶ */
@@ -184,11 +199,12 @@ type CraneSceneProps = {
 export default function CraneScene({
   layout,
   works,
-  selectedSlug,
+  columns,
+  controller,
   collected,
   onReady,
 }: CraneSceneProps) {
-  const world = useMemo(() => createWorld(layout), [layout]);
+  const world = useMemo(() => createWorld(layout, columns), [layout, columns]);
   const images = usePrizeImages(works);
 
   return (
@@ -205,14 +221,22 @@ export default function CraneScene({
       }}
       className="!absolute inset-0"
     >
+      {/* アームの状態を最初に進めてから、アームと景品を描く */}
+      <ControllerDriver controller={controller} world={world} />
       <CameraSync rig={world.camera} />
       <Lights world={world} />
       <Room world={world} />
       <Chute world={world} />
       <Rail world={world} />
-      <Arm world={world} selectedSlug={selectedSlug} />
+      <Arm world={world} controller={controller} />
       {images && (
-        <Prizes world={world} works={works} images={images} collected={collected} />
+        <Prizes
+          world={world}
+          works={works}
+          images={images}
+          collected={collected}
+          controller={controller}
+        />
       )}
       {images && <Ready onReady={onReady} />}
     </Canvas>
@@ -536,21 +560,148 @@ function armZ(world: World): number {
   return -depth / 2;
 }
 
+/** アームの寸法（DOM の px。狭い画面では armScale で縮める）。2D 表示のアームに合わせる */
+const ARM = {
+  /** レールの高さ（ガラスの上端から） */
+  rail: 22,
+  /** 台車の下から爪の付け根までのワイヤー */
+  cable: 70,
+  cableNarrow: 64,
+  /** 一番短くしたときのワイヤー（景品を持ち上げて運ぶ高さ） */
+  cableMin: 14,
+  /** 爪の支点（付け根の中心からの距離・付け根の上端からの深さ） */
+  pivotRadius: 14,
+  pivotDepth: 24,
+  /** 爪の長さと、奥行き方向の幅（箱の側面に当たる板） */
+  claw: 60,
+  clawWidth: 16,
+  /** 待機のときの爪の開き（ラジアン） */
+  restAngle: 0.36,
+};
+
+/** 景品をはさむ高さ（箱の上端から、箱の高さの何割下か） */
+const GRIP_DEPTH = 0.35;
+
+/** アームの姿勢。景品の箱もこれを使って、つかまれている位置を決める */
+type ArmPose = {
+  x: number;
+  /** 爪の付け根（上端）の高さ */
+  hubY: number;
+  /** ワイヤーの長さ */
+  cable: number;
+  /** 爪の開き（ラジアン） */
+  angle: number;
+  /** つかんでいる箱の中心の高さ（付け根からの差） */
+  heldOffset: number;
+};
+
+function slotX(world: World, slot: number): number {
+  return world.slotOrigin + slot * world.slotSpacing;
+}
+
+function armPose(world: World, state: CraneState): ArmPose {
+  const { px, top, armScale, prizes } = world;
+  const unit = px * armScale;
+  const railY = top - ARM.rail * px;
+  const restCable = (armScale < 1 ? ARM.cableNarrow : ARM.cable) * unit;
+  const prize = prizes[state.held ?? state.falling?.index ?? state.target] ?? prizes[0];
+
+  // 箱の幅に合わせた爪の角度。開くときは箱より外、はさむときは箱の側面に当たる
+  const half = (prize?.width ?? 100 * px) / 2;
+  const angleFor = (radius: number) =>
+    Math.asin(clamp((radius - ARM.pivotRadius * unit) / (ARM.claw * unit), 0, 0.97));
+  const gripAngle = angleFor(half + 1 * unit);
+  const openAngle = Math.max(angleFor(half + 12 * unit), ARM.restAngle + 0.2);
+  const base = ARM.restAngle + (openAngle - ARM.restAngle) * state.claw;
+  const angle = base + (gripAngle - base) * state.grip;
+
+  // 爪の先が箱の上から GRIP_DEPTH 下に来る高さまで下ろす
+  const restHubY = railY - 14 * unit - restCable;
+  let reach = 0;
+  let heldOffset = 0;
+  if (prize) {
+    const boxTop = prize.bottom + prize.height;
+    const pivotY =
+      boxTop - prize.height * GRIP_DEPTH + ARM.claw * unit * Math.cos(gripAngle);
+    const targetHubY = pivotY + ARM.pivotDepth * unit;
+    reach = Math.max(0, restHubY - targetHubY);
+    heldOffset = targetHubY - (prize.bottom + prize.height / 2);
+  }
+  const raise = restCable - ARM.cableMin * unit;
+  const lower = state.drop >= 0 ? state.drop * reach : state.drop * raise;
+
+  return {
+    x: slotX(world, state.slot),
+    hubY: restHubY - lower,
+    cable: restCable + lower,
+    angle,
+    heldOffset,
+  };
+}
+
+/** 毎フレーム、アームの状態を進める。動いている間は次のフレームを頼み続ける */
+function ControllerDriver({
+  controller,
+  world,
+}: {
+  controller: CraneController;
+  world: World;
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+
+  useEffect(() => {
+    controller.setWake(() => invalidate());
+    return () => controller.setWake(() => {});
+  }, [controller, invalidate]);
+
+  // 景品の数と、取り出し口の真上のスロットを伝える（リサイズのたびに測り直した値）
+  useEffect(() => {
+    const chuteX = (world.chute.left + world.chute.right) / 2;
+    controller.setGeometry(
+      world.prizes.length,
+      (chuteX - world.slotOrigin) / world.slotSpacing,
+    );
+    invalidate();
+  }, [controller, world, invalidate]);
+
+  useFrame((_, delta) => {
+    controller.step(delta);
+    if (controller.active) invalidate();
+  });
+  return null;
+}
+
 /**
- * アーム（いまは選択中の景品の真上で止まっている）。
+ * アーム。台車はレールを走り、ワイヤーが伸び縮みして爪が上下する。
  * 寸法は 2D 表示のアーム（crane-flat.tsx）と揃える。
  */
-function Arm({ world, selectedSlug }: { world: World; selectedSlug: string }) {
+function Arm({ world, controller }: { world: World; controller: CraneController }) {
   const { px, top, armScale } = world;
-  const prize =
-    world.prizes.find((item) => item.slug === selectedSlug) ?? world.prizes[0];
-  const x = prize?.x ?? (world.left + world.right) / 2;
   const unit = px * armScale;
-  const cable = (armScale < 1 ? 64 : 70) * unit;
-  const railY = top - 22 * px;
+  const railY = top - ARM.rail * px;
+  const carriage = useRef<Group>(null);
+  const cable = useRef<Mesh>(null);
+  const hub = useRef<Group>(null);
+  const claws = useRef<(Group | null)[]>([]);
+
+  useFrame(() => {
+    const pose = armPose(world, controller.state);
+    if (carriage.current) carriage.current.position.x = pose.x;
+    if (cable.current) {
+      cable.current.scale.y = pose.cable;
+      cable.current.position.y = -14 * unit - pose.cable / 2;
+    }
+    if (hub.current) hub.current.position.y = pose.hubY - railY;
+    for (const claw of claws.current) {
+      if (claw) claw.rotation.z = pose.angle;
+    }
+  });
 
   return (
-    <group position={[x, railY, armZ(world)]}>
+    <group
+      ref={carriage}
+      position={[slotX(world, controller.state.slot), railY, armZ(world)]}
+    >
       {/* レールを走る台車 */}
       <RoundedBox
         args={[46 * unit, 12 * unit, 30 * unit]}
@@ -561,13 +712,13 @@ function Arm({ world, selectedSlug }: { world: World; selectedSlug: string }) {
       >
         <Metal />
       </RoundedBox>
-      {/* ワイヤー */}
-      <mesh position-y={-14 * unit - cable / 2} castShadow>
-        <cylinderGeometry args={[0.9 * unit, 0.9 * unit, cable, 8]} />
+      {/* ワイヤー（長さ 1 の円柱を伸ばして使う） */}
+      <mesh ref={cable} castShadow>
+        <cylinderGeometry args={[0.9 * unit, 0.9 * unit, 1, 8]} />
         <Metal roughness={0.2} />
       </mesh>
       {/* 爪の付け根 */}
-      <group position-y={-14 * unit - cable}>
+      <group ref={hub}>
         <mesh position-y={-13 * unit} castShadow>
           <cylinderGeometry args={[15 * unit, 17 * unit, 26 * unit, 32]} />
           <Metal />
@@ -578,22 +729,28 @@ function Arm({ world, selectedSlug }: { world: World; selectedSlug: string }) {
           />
           <Metal />
         </mesh>
-        {/* 3本の爪。少し開いた状態 */}
-        {[0, 1, 2].map((index) => (
+        {/* 左右2本の爪。白い箱の左右の側面をはさむ */}
+        {[0, 1].map((index) => (
           <group
             key={index}
-            position-y={-24 * unit}
-            rotation-y={(index * Math.PI * 2) / 3}
+            position-y={-ARM.pivotDepth * unit}
+            rotation-y={index * Math.PI}
           >
-            <group position-x={14 * unit} rotation-z={0.36}>
-              <mesh position-y={-24 * unit} castShadow>
-                <boxGeometry args={[4.5 * unit, 48 * unit, 3 * unit]} />
+            <group
+              ref={(element) => {
+                claws.current[index] = element;
+              }}
+              position-x={ARM.pivotRadius * unit}
+              rotation-z={ARM.restAngle}
+            >
+              <mesh position-y={(-ARM.claw / 2) * unit} castShadow>
+                <boxGeometry args={[4.5 * unit, ARM.claw * unit, ARM.clawWidth * unit]} />
                 <Metal />
               </mesh>
               {/* 先端は内側に曲げる */}
-              <group position-y={-47 * unit} rotation-z={-0.9}>
+              <group position-y={-(ARM.claw - 1) * unit} rotation-z={-0.9}>
                 <mesh position-y={-6 * unit} castShadow>
-                  <boxGeometry args={[4.5 * unit, 12 * unit, 3 * unit]} />
+                  <boxGeometry args={[4.5 * unit, 12 * unit, ARM.clawWidth * unit]} />
                   <Metal />
                 </mesh>
               </group>
@@ -622,27 +779,37 @@ function Prizes({
   works,
   images,
   collected,
+  controller,
 }: {
   world: World;
   works: readonly Work[];
   images: Map<string, HTMLImageElement>;
   collected: readonly string[];
+  controller: CraneController;
 }) {
+  // 最初に並んだ景品は動かさず、ロットを入れ替えたときだけ奥から補充する動きを見せる
+  const lotKey = world.prizes.map((prize) => prize.slug).join(",");
+  const [firstLot] = useState(lotKey);
+  const animateEntry = firstLot !== lotKey;
+
   return (
     <group>
-      {world.prizes.map((prize, position) => {
+      {world.prizes.map((prize, index) => {
         const work = works.find((item) => item.slug === prize.slug);
         const image = images.get(prize.slug);
         if (!work || !image) return null;
         return (
           <PrizeBox
             key={prize.slug}
+            index={index}
+            world={world}
             prize={prize}
             work={work}
             image={image}
             isCollected={collected.includes(prize.slug)}
-            tilt={TILTS[position % TILTS.length]}
-            px={world.px}
+            tilt={TILTS[index % TILTS.length]}
+            controller={controller}
+            entryDelay={animateEntry ? index * 0.06 : null}
           />
         );
       })}
@@ -650,21 +817,32 @@ function Prizes({
   );
 }
 
+/** 奥から補充される動きの距離（箱の奥行きの何倍か）と時間（秒） */
+const ENTRY = { distance: 1.6, duration: 0.55 };
+
 function PrizeBox({
+  index,
+  world,
   prize,
   work,
   image,
   isCollected,
   tilt,
-  px,
+  controller,
+  entryDelay,
 }: {
+  index: number;
+  world: World;
   prize: Prize;
   work: Work;
   image: HTMLImageElement;
   isCollected: boolean;
   tilt: number;
-  px: number;
+  controller: CraneController;
+  /** ロットの入れ替えで現れるときの待ち時間（秒）。null なら最初から台に乗っている */
+  entryDelay: number | null;
 }) {
+  const { px } = world;
   // テクスチャは DOM のボタンの寸法で描く（半端な小数で描き直さないよう丸める）
   const pixelWidth = Math.round(prize.pixelWidth);
   const pixelHeight = Math.round(prize.pixelHeight);
@@ -681,19 +859,73 @@ function PrizeBox({
   );
   useEffect(() => () => geometry.dispose(), [geometry]);
 
+  const box = useRef<Group>(null);
+  const shadow = useRef<MeshBasicMaterial>(null);
+  const invalidate = useThree((state) => state.invalidate);
+  /** ロットの入れ替えで現れてからの秒数 */
+  const entry = useRef(entryDelay === null ? Infinity : -entryDelay);
+  useEffect(() => invalidate(), [invalidate]);
+
+  const baseY = prize.bottom + prize.height / 2;
+  const baseZ = -prize.depth / 2;
+  const tiltRadians = (tilt * Math.PI) / 180;
+
+  useFrame((_, delta) => {
+    const group = box.current;
+    if (!group) return;
+    const state = controller.state;
+    let x = prize.x;
+    let y = baseY;
+    let z = baseZ;
+    let rotationX = 0;
+    /** 台に乗っている度合い（接地影の濃さ） */
+    let grounded = 1;
+
+    if (state.held === index) {
+      // アームにつかまれている
+      const pose = armPose(world, state);
+      x = pose.x;
+      y = pose.hubY - pose.heldOffset;
+      grounded = clamp(1 - (y - baseY) / (prize.height * 0.5), 0, 1);
+    } else if (state.falling?.index === index) {
+      // 取り出し口に落ちる（落とし口の下へ消える）
+      const pose = armPose(world, { ...state, held: index });
+      const t = state.falling.progress;
+      const fromY = pose.hubY - pose.heldOffset;
+      x = pose.x;
+      y = fromY - (fromY - (world.bottom - prize.height)) * t * t;
+      rotationX = 0.5 * t * t;
+      grounded = 0;
+    } else if (state.refill?.index === index) {
+      // 景品台に奥から補充される
+      z = baseZ - ENTRY.distance * prize.depth * (1 - easeOut(state.refill.progress));
+      grounded = state.refill.progress;
+    } else if (entry.current < ENTRY.duration) {
+      entry.current += Math.min(delta, 1 / 20);
+      const t = clamp(entry.current / ENTRY.duration, 0, 1);
+      z = baseZ - ENTRY.distance * prize.depth * (1 - easeOut(t));
+      grounded = t;
+      group.visible = entry.current > 0;
+      invalidate();
+    }
+
+    group.position.set(x, y, z);
+    group.rotation.set(rotationX, tiltRadians, 0);
+    if (entry.current >= 0) group.visible = true;
+    if (shadow.current) shadow.current.opacity = 0.72 * grounded;
+  });
+
   return (
-    <group
-      position={[prize.x, prize.bottom + prize.height / 2, -prize.depth / 2]}
-      rotation-y={(tilt * Math.PI) / 180}
-    >
-      {/* 接地影。箱が台に溶けないよう、底のまわりを少し濃くする */}
+    <>
+      {/* 接地影。箱が台に溶けないよう、底のまわりを少し濃くする。台に置いたまま動かない */}
       <mesh
-        position-y={-prize.height / 2 + 0.002}
-        rotation-x={-Math.PI / 2}
+        position={[prize.x, prize.bottom + 0.002, baseZ]}
+        rotation={[-Math.PI / 2, 0, -tiltRadians]}
         renderOrder={1}
       >
         <planeGeometry args={[prize.width * 1.22, prize.depth * 1.3]} />
         <meshBasicMaterial
+          ref={shadow}
           map={contactShadowTexture()}
           transparent
           opacity={0.72}
@@ -701,16 +933,22 @@ function PrizeBox({
           toneMapped={false}
         />
       </mesh>
-      <mesh geometry={geometry} castShadow receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.55} />
-      </mesh>
-      <mesh position-z={prize.depth / 2 + 0.0008}>
-        <planeGeometry args={[prize.width - radius, prize.height - radius]} />
-        <meshStandardMaterial map={face} roughness={0.45} />
-      </mesh>
-    </group>
+      <group ref={box} position={[prize.x, baseY, baseZ]} rotation-y={tiltRadians}>
+        <mesh geometry={geometry} castShadow receiveShadow>
+          <meshStandardMaterial vertexColors roughness={0.55} />
+        </mesh>
+        <mesh position-z={prize.depth / 2 + 0.0008}>
+          <planeGeometry args={[prize.width - radius, prize.height - radius]} />
+          <meshStandardMaterial map={face} roughness={0.45} />
+        </mesh>
+      </group>
+    </>
   );
 }
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
 /**
  * 白い化粧箱の形。側面と底をわずかに暗くして（頂点色）、上面・正面との差で立体感を出す。

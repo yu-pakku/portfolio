@@ -28,6 +28,8 @@ type PrizeListProps = {
    * 傾けない（切り替わったときに箱が動いて見えないように）。
    */
   tilted?: boolean;
+  /** アームの演出中は選択の枠を消す（つかまれた箱は台を離れるので、空いた場所に枠が残らないように） */
+  hideSelection?: boolean;
 };
 
 /**
@@ -42,6 +44,7 @@ export function PrizeList({
   onSelect,
   overlay = false,
   tilted = true,
+  hideSelection = false,
 }: PrizeListProps) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -84,7 +87,7 @@ export function PrizeList({
                   ? { rotate: TILTS[position % TILTS.length] }
                   : undefined
               }
-              className={`focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-4 focus-visible:outline-1 aria-pressed:ring-2 ${
+              className={`focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-4 focus-visible:outline-1 ${hideSelection ? "" : "aria-pressed:ring-2"} ${
                 overlay
                   ? "bg-transparent"
                   : "bg-[linear-gradient(90deg,#e7e5e0,#ffffff_40%,#efeee9)] shadow-[5px_12px_16px_rgba(60,50,40,0.28),inset_0_1px_0_#ffffff]"

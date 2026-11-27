@@ -1,8 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { CraneController } from "@/components/play/crane-controller";
 import {
   FlatArm,
   FlatGlassBackdrop,
@@ -31,8 +32,12 @@ const CABINET_BAND =
 
 /**
  * UFOキャッチャー（/play）。
- * 作品を選んで GRAB を押すと、必ず獲得できる（物理演算は使わない）。
- * 選択・操作はすべて DOM のボタンで行い、作品情報は選んだ時点で下に出す。
+ * 3D 表示では、← → を押している間アームが横に動き、GRAB で下ろして景品を取る。
+ * 下降中にいちばん近い景品へ吸い寄せるので、必ず取れる（物理演算は使わない）。
+ * 景品を直接選ぶと、アームが自動でその上へ動く。演出中は GRAB か Esc で獲得まで飛ばせる。
+ * 2D 表示（WebGL が使えない・演出オフ・「視差効果を減らす」）では、← → で景品を1つずつ選び、
+ * GRAB ですぐに獲得する。
+ * どちらでも操作はすべて DOM のボタンで行い、作品情報は選んだ時点で下に出す。
  */
 export function CraneGame({ works }: { works: readonly Work[] }) {
   const play = useSound();
@@ -47,6 +52,12 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const show3D = use3D && sceneReady;
   const onSceneReady = useCallback(() => setSceneReady(true), []);
   const glassRef = useRef<HTMLDivElement>(null);
+  /** アームの動き（3D 表示のとき） */
+  const [controller] = useState(() => new CraneController());
+  /** アームの演出中か */
+  const [busy, setBusy] = useState(false);
+  /** アームが左右の端にいるか */
+  const [edge, setEdge] = useState({ atMin: true, atMax: false });
 
   /** 選択中の作品（全体の番号）。ロットはここから決まる */
   const [selected, setSelected] = useState(0);
@@ -63,15 +74,57 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const work = works[selected];
   const layout = useGlassLayout(glassRef, `${start}-${end}`);
 
-  const select = useCallback(
-    (index: number) => {
-      if (index === selected) return;
-      play("move");
-      setSelected(index);
+  /** 獲得。選んだ景品は必ず取れる。取った景品は台に戻り（補充され）、また取れる */
+  const win = useCallback(
+    (prize: Work) => {
+      addCollected(prize.slug);
+      setWon(prize);
+      play("get");
+      setAnnouncement(`${prize.title} を獲得しました。図鑑に登録しました`);
     },
-    [play, selected],
+    [play],
   );
 
+  // アームからの知らせ。ロット内の番号を、全体の番号に直して使う
+  const latest = useRef({ start, selected, works, play, win });
+  useEffect(() => {
+    latest.current = { start, selected, works, play, win };
+  });
+  useEffect(() => {
+    controller.setEvents({
+      onSelect: (index) => {
+        const { start, selected, play } = latest.current;
+        if (start + index === selected) return;
+        play("move");
+        setSelected(start + index);
+      },
+      onWin: (index) => {
+        const { start, works, win } = latest.current;
+        const prize = works[start + index];
+        if (prize) win(prize);
+      },
+      onBusyChange: setBusy,
+      onEdgeChange: setEdge,
+    });
+  }, [controller]);
+
+  // ロットの入れ替え・画面幅の変化・3D と 2D の切り替えでは、アームを選択中の景品の上に置き直す
+  useEffect(() => {
+    controller.reset(latest.current.selected - start);
+  }, [controller, start, end, show3D]);
+
+  const select = useCallback(
+    (index: number) => {
+      if (index === selected || busy) return;
+      play("move");
+      setSelected(index);
+      // 景品を直接選んだら、アームが自動でその上へ動く
+      if (show3D) controller.moveTo(index - start);
+    },
+    [play, selected, busy, show3D, controller, start],
+  );
+
+  /** 2D 表示の ← →：景品を1つずつ選ぶ */
   function move(step: -1 | 1) {
     const next = selected + step;
     if (next < start || next >= end) return;
@@ -79,6 +132,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   }
 
   function swap() {
+    if (busy) return;
     const nextLot = (lot + 1) % lots;
     play("toggle");
     setSelected(lotRange(nextLot, lotSize, total).start);
@@ -86,13 +140,60 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   }
 
   function grab() {
-    // 選んだ景品は必ず取れる。取った景品は台に戻り（補充され）、また取れる。
-    // 2D 表示ではアームの演出がないので、すぐに獲得にする（3D の演出は次の PR）
-    addCollected(work.slug);
-    setWon(work);
-    play("get");
-    setAnnouncement(`${work.title} を獲得しました。図鑑に登録しました`);
+    if (!show3D) {
+      // 2D 表示ではアームの演出がないので、すぐに獲得にする
+      win(work);
+      return;
+    }
+    if (busy) {
+      controller.skip();
+      return;
+    }
+    play("grab");
+    setWon(null);
+    setAnnouncement(`アームを下ろしています。GRAB か Esc で獲得まで飛ばせます`);
+    controller.grab();
   }
+
+  // 3D 表示のキーボード操作。← → を押している間アームが動き、Esc で演出を飛ばす
+  useEffect(() => {
+    if (!show3D) return;
+    const isTyping = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+    const onKeyDown = (event: KeyboardEvent) => {
+      // 景品のボタンの ← → は、景品を1つずつ選ぶ操作（prize-list.tsx）が先に受け取る
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey)
+        return;
+      if (isTyping(event.target)) return;
+      if (event.key === "Escape" && controller.busy) {
+        controller.skip();
+        return;
+      }
+      const direction =
+        event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (direction === 0) return;
+      event.preventDefault();
+      if (!event.repeat) controller.press(direction);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") controller.release();
+    };
+    // ボタンの外で指を離した・別のタブに移ったときも、アームを止める
+    const stop = () => controller.release();
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("blur", stop);
+    };
+  }, [show3D, controller]);
 
   const closeCard = useCallback(() => {
     play("cancel");
@@ -145,7 +246,8 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                   <CraneScene
                     layout={layout}
                     works={works}
-                    selectedSlug={work.slug}
+                    columns={lotSize}
+                    controller={controller}
                     collected={collected}
                     onReady={onSceneReady}
                   />
@@ -168,6 +270,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                     onSelect={select}
                     overlay={show3D}
                     tilted={!use3D}
+                    hideSelection={busy}
                   />
                 </div>
               </div>
@@ -177,7 +280,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
             <div className="flex w-[92px] flex-col items-center justify-center gap-3.5 rounded-[2px] bg-[linear-gradient(180deg,#1f1f22,#141416)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] max-md:hidden">
               <CabinetLabel vertical>STOCK</CabinetLabel>
               <StockGauge lot={lot} lots={lots} />
-              <SwapButton disabled={lots < 2} onClick={swap} />
+              <SwapButton disabled={lots < 2 || busy} onClick={swap} />
               <CabinetLabel>SWAP</CabinetLabel>
             </div>
           </div>
@@ -200,25 +303,52 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
 
             <div className="relative flex items-center gap-4 max-md:gap-2.5">
               <div className="md:hidden">
-                <SwapButton disabled={lots < 2} onClick={swap} small />
+                <SwapButton disabled={lots < 2 || busy} onClick={swap} small />
               </div>
-              <ControlButton
-                label="左の景品へ"
-                disabled={selected <= start}
-                onClick={() => move(-1)}
-              >
-                ←
-              </ControlButton>
-              <ControlButton
-                label="右の景品へ"
-                disabled={selected >= end - 1}
-                onClick={() => move(1)}
-              >
-                →
-              </ControlButton>
+              {show3D ? (
+                <>
+                  <HoldButton
+                    label="アームを左へ（押している間動く）"
+                    disabled={busy || edge.atMin}
+                    onPress={() => controller.press(-1)}
+                    onRelease={() => controller.release()}
+                  >
+                    ←
+                  </HoldButton>
+                  <HoldButton
+                    label="アームを右へ（押している間動く）"
+                    disabled={busy || edge.atMax}
+                    onPress={() => controller.press(1)}
+                    onRelease={() => controller.release()}
+                  >
+                    →
+                  </HoldButton>
+                </>
+              ) : (
+                <>
+                  <ControlButton
+                    label="左の景品へ"
+                    disabled={selected <= start}
+                    onClick={() => move(-1)}
+                  >
+                    ←
+                  </ControlButton>
+                  <ControlButton
+                    label="右の景品へ"
+                    disabled={selected >= end - 1}
+                    onClick={() => move(1)}
+                  >
+                    →
+                  </ControlButton>
+                </>
+              )}
               <button
                 type="button"
-                aria-label={`GRAB（${work.title} を取る）`}
+                aria-label={
+                  busy
+                    ? "GRAB（演出を飛ばして、すぐに獲得する）"
+                    : `GRAB（${work.title} を取る）`
+                }
                 onClick={grab}
                 className="focus-visible:outline-accent size-16 shrink-0 cursor-pointer rounded-full bg-[radial-gradient(circle_at_40%_32%,#fff6e6_0%,#f3d6a8_38%,#b98f55_100%)] font-sans text-[11px] font-semibold tracking-[0.12em] text-[#2a1d0b] shadow-[0_0_0_4px_#c8c5be,0_0_0_5px_#3a3a3c,0_0_22px_rgba(245,220,180,0.45),0_8px_12px_rgba(0,0,0,0.6)] outline-offset-[7px] focus-visible:outline-2 active:translate-y-px max-md:size-14"
               >
@@ -293,6 +423,56 @@ function ControlButton({
       disabled={disabled}
       onClick={onClick}
       className={`${METAL_BUTTON} size-11.5 text-sm max-md:size-11`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * 押している間だけ働くボタン（3D 表示の ← →）。マウス・タッチは長押し、
+ * キーボードは Space / Enter を押している間。短く押すと隣の景品まで動く（crane-controller.ts）。
+ * 端に来て押せなくなっても指を離したことを取りこぼさないよう、disabled ではなく aria-disabled にする。
+ */
+function HoldButton({
+  label,
+  disabled,
+  onPress,
+  onRelease,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+  onRelease: () => void;
+  children: ReactNode;
+}) {
+  const isActivationKey = (event: ReactKeyboardEvent) =>
+    event.key === " " || event.key === "Enter";
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-disabled={disabled}
+      onPointerDown={(event) => {
+        if (disabled || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onPress();
+      }}
+      onPointerUp={onRelease}
+      onPointerCancel={onRelease}
+      onLostPointerCapture={onRelease}
+      onKeyDown={(event) => {
+        if (!isActivationKey(event)) return;
+        event.preventDefault();
+        if (!disabled && !event.repeat) onPress();
+      }}
+      onKeyUp={(event) => {
+        if (isActivationKey(event)) onRelease();
+      }}
+      // 長押しでメニューや文字の選択が出ないようにする
+      onContextMenu={(event) => event.preventDefault()}
+      className={`${METAL_BUTTON} size-11.5 touch-none text-sm select-none [-webkit-touch-callout:none] aria-disabled:cursor-not-allowed aria-disabled:opacity-40 max-md:size-11`}
     >
       {children}
     </button>
