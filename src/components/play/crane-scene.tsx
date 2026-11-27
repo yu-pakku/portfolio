@@ -3,7 +3,12 @@
 import { Environment, Lightformer, RoundedBox } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import {
+  BufferAttribute,
+  CanvasTexture,
+  Color,
+  DoubleSide,
   NeutralToneMapping,
   PerspectiveCamera,
   Plane,
@@ -11,7 +16,7 @@ import {
   Vector2,
   Vector3,
 } from "three";
-import type { CanvasTexture, DirectionalLight } from "three";
+import type { DirectionalLight } from "three";
 import { drawPrizeFace, loadImage } from "@/components/play/prize-face";
 import type { GlassLayout } from "@/components/play/use-glass-layout";
 import { prizeLabel, textureSrc } from "@/data/works";
@@ -24,11 +29,21 @@ import type { Work } from "@/types/work";
  */
 
 /** カメラ。ガラスの正面やや上から、景品台を少し見下ろす */
+type CameraRig = { fov: number; position: Vector3; target: Vector3 };
+
 const CAMERA = {
-  fov: 24,
-  position: new Vector3(0, 1.1, 10),
-  target: new Vector3(0, 0, 0),
-};
+  wide: { fov: 24, position: new Vector3(0, 1.1, 10), target: new Vector3(0, 0, 0) },
+  /**
+   * スマホ（縦長のガラス）。少し引いて画角を狭め、遠近感を弱める。
+   * 見下ろす角度は PC と同じにする（高さも距離に比例させる）
+   */
+  narrow: { fov: 15, position: new Vector3(0, 1.76, 16), target: new Vector3(0, 0, 0) },
+} as const satisfies Record<string, CameraRig>;
+
+/** 2D 表示と同じく、Tailwind の md（768px）未満の筐体をスマホの見え方にする */
+function cameraFor(layout: GlassLayout): CameraRig {
+  return layout.width < 600 ? CAMERA.narrow : CAMERA.wide;
+}
 
 /** 奥行き（DOM の px に換算した長さ） */
 const DEPTH = {
@@ -43,24 +58,29 @@ const DEPTH = {
 /** 箱を少しずつ傾けて、手で並べたように見せる（度。上から見た向き） */
 const TILTS = [-3, 2, -1.5, 3, -2, 1.5];
 
+type Vec3 = [number, number, number];
+
 /** 白い化粧箱の奥行き（幅に対する比） */
 const BOX_DEPTH_RATIO = 0.78;
 
 const COLOR = {
-  wall: "#f4f0e9",
-  sideWall: "#e8e2d8",
+  // 内装はデザインの #f6f3ee〜#c8c1b5 の範囲で、上ほど明るく
+  wall: "#efebe4",
+  sideWall: "#e2ddd4",
   ceiling: "#f6f3ee",
-  stand: "#d8d1c5",
-  hole: "#2a2723",
+  stand: "#c8c1b5",
+  /** 落とし口。真っ黒にせず、濃いグレーで目立ちすぎないように */
+  hole: "#5b5750",
   metal: "#dedbd4",
   box: "#f7f6f2",
-  light: "#fff3e0",
+  /** 照明。電球色を少し白に寄せる */
+  light: "#fff9f0",
 };
 
-function createCamera(aspect: number): PerspectiveCamera {
-  const camera = new PerspectiveCamera(CAMERA.fov, aspect, 0.1, 60);
-  camera.position.copy(CAMERA.position);
-  camera.lookAt(CAMERA.target);
+function createCamera(rig: CameraRig, aspect: number): PerspectiveCamera {
+  const camera = new PerspectiveCamera(rig.fov, aspect, 0.1, 80);
+  camera.position.copy(rig.position);
+  camera.lookAt(rig.target);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   return camera;
@@ -79,6 +99,7 @@ type Prize = {
 };
 
 type World = {
+  camera: CameraRig;
   /** DOM の 1px が、景品の正面（z = 0）で何ユニットか */
   px: number;
   left: number;
@@ -96,7 +117,8 @@ type World = {
 /** DOM の画素位置を、景品の正面（z = 0 の面）の 3D 座標に置き換える */
 function createWorld(layout: GlassLayout): World {
   const { width, height } = layout;
-  const camera = createCamera(width / height);
+  const rig = cameraFor(layout);
+  const camera = createCamera(rig, width / height);
   const raycaster = new Raycaster();
   const plane = new Plane(new Vector3(0, 0, 1), 0);
   const point = (x: number, y: number) => {
@@ -114,6 +136,7 @@ function createWorld(layout: GlassLayout): World {
   const px = (right - left) / width;
 
   return {
+    camera: rig,
     px,
     left,
     right,
@@ -174,20 +197,15 @@ export default function CraneScene({
       frameloop="demand"
       dpr={[1, 1.75]}
       shadows="percentage"
-      camera={{
-        fov: CAMERA.fov,
-        near: 0.1,
-        far: 60,
-        position: CAMERA.position.toArray(),
-      }}
+      camera={{ fov: world.camera.fov, near: 0.1, far: 80 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
-      onCreated={({ gl, camera }) => {
+      onCreated={({ gl }) => {
         gl.toneMapping = NeutralToneMapping;
-        gl.toneMappingExposure = 1.1;
-        camera.lookAt(CAMERA.target);
+        gl.toneMappingExposure = 1;
       }}
       className="!absolute inset-0"
     >
+      <CameraSync rig={world.camera} />
       <Lights world={world} />
       <Room world={world} />
       <Chute world={world} />
@@ -196,10 +214,25 @@ export default function CraneScene({
       {images && (
         <Prizes world={world} works={works} images={images} collected={collected} />
       )}
-      <FrontGlass world={world} />
       {images && <Ready onReady={onReady} />}
     </Canvas>
   );
+}
+
+/** 画面幅でカメラが切り替わったら、R3F のカメラにも反映する */
+function CameraSync({ rig }: { rig: CameraRig }) {
+  const get = useThree((state) => state.get);
+  const invalidate = useThree((state) => state.invalidate);
+  useLayoutEffect(() => {
+    const { camera } = get();
+    if (!(camera instanceof PerspectiveCamera)) return;
+    camera.fov = rig.fov;
+    camera.position.copy(rig.position);
+    camera.lookAt(rig.target);
+    camera.updateProjectionMatrix();
+    invalidate();
+  }, [get, invalidate, rig]);
+  return null;
 }
 
 /** 景品の画像と、作品名を描くフォントを読み込む */
@@ -266,7 +299,7 @@ function Lights({ world }: { world: World }) {
         {/* 天井の照明 */}
         <Lightformer
           form="rect"
-          intensity={3}
+          intensity={2.4}
           color={COLOR.light}
           position={[0, 5, 0]}
           rotation-x={Math.PI / 2}
@@ -300,12 +333,12 @@ function Lights({ world }: { world: World }) {
         />
       </Environment>
 
-      <hemisphereLight args={["#fff8ee", "#c9c1b4", 1.9]} />
+      <hemisphereLight args={["#fffbf5", "#c8c1b5", 1.45]} />
       <directionalLight
         ref={lightRef}
         castShadow
         color={COLOR.light}
-        intensity={2.4}
+        intensity={1.9}
         position={[left * 0.2, top + 3, 3]}
         shadow-mapSize={[2048, 1024]}
         shadow-radius={6}
@@ -315,7 +348,7 @@ function Lights({ world }: { world: World }) {
       {/* 天井の照明の真下を少し明るく */}
       <spotLight
         color={COLOR.light}
-        intensity={18}
+        intensity={12}
         angle={1}
         penumbra={1}
         decay={2}
@@ -403,51 +436,80 @@ function Stand({ world }: { world: World }) {
   );
 }
 
-/** 取り出し口（透明な囲いと、落とし口） */
+/**
+ * 取り出し口（アクリルの囲いと、落とし口）。
+ * 重い透過処理は使わず、うっすら白い板と、光を拾う細い縁で存在を見せる。
+ */
 function Chute({ world }: { world: World }) {
   const { px, chute, bottom } = world;
   const width = chute.right - chute.left;
   const height = chute.top - bottom;
   const depth = 150 * px;
   const front = 30 * px;
+  const back = front - depth;
   const z = front - depth / 2;
   const centerX = (chute.left + chute.right) / 2;
-  const wall = 1.6 * px;
+  const centerY = bottom + height / 2;
+  const edge = 1.4 * px;
   const holeInset = 8 * px;
+
+  /** 囲いの縁（上の4辺と、縦の4本） */
+  const edges: { position: Vec3; args: Vec3 }[] = [
+    { position: [centerX, chute.top, front], args: [width, edge, edge] },
+    { position: [centerX, chute.top, back], args: [width, edge, edge] },
+    { position: [chute.left, chute.top, z], args: [edge, edge, depth] },
+    { position: [chute.right, chute.top, z], args: [edge, edge, depth] },
+    ...[chute.left, chute.right].flatMap((x) =>
+      [front, back].map((edgeZ) => ({
+        position: [x, centerY, edgeZ] as Vec3,
+        args: [edge, height, edge] as Vec3,
+      })),
+    ),
+  ];
+  const panels: { position: Vec3; args: [number, number]; rotationY: number }[] = [
+    { position: [centerX, centerY, front], args: [width, height], rotationY: 0 },
+    { position: [chute.left, centerY, z], args: [depth, height], rotationY: Math.PI / 2 },
+    {
+      position: [chute.right, centerY, z],
+      args: [depth, height],
+      rotationY: Math.PI / 2,
+    },
+  ];
 
   return (
     <group>
-      {/* 透明な囲い（正面・左右・奥） */}
-      {[
-        { position: [centerX, bottom + height / 2, front], args: [width, height, wall] },
-        {
-          position: [centerX, bottom + height / 2, front - depth],
-          args: [width, height, wall],
-        },
-        { position: [chute.left, bottom + height / 2, z], args: [wall, height, depth] },
-        { position: [chute.right, bottom + height / 2, z], args: [wall, height, depth] },
-      ].map(({ position, args }, index) => (
-        <mesh key={index} position={position as [number, number, number]}>
-          <boxGeometry args={args as [number, number, number]} />
-          <meshPhysicalMaterial
+      {/* アクリル板（うっすら白く、映り込みを少し拾う） */}
+      {panels.map(({ position, args, rotationY }, index) => (
+        <mesh key={index} position={position} rotation-y={rotationY}>
+          <planeGeometry args={args} />
+          <meshStandardMaterial
             color="#ffffff"
-            transmission={1}
-            roughness={0.04}
-            thickness={wall}
-            ior={1.49}
-            clearcoat={1}
-            clearcoatRoughness={0.05}
-            envMapIntensity={1.4}
+            transparent
+            opacity={0.14}
+            roughness={0.05}
+            metalness={0}
+            envMapIntensity={1.5}
+            depthWrite={false}
+            side={DoubleSide}
           />
         </mesh>
       ))}
-      {/* 囲いの上の縁（光を拾う細い線） */}
-      <mesh position={[centerX, chute.top, front]}>
-        <boxGeometry args={[width, 1.5 * px, 1.5 * px]} />
-        <meshStandardMaterial color="#ffffff" metalness={0.2} roughness={0.2} />
-      </mesh>
+      {/* アクリル板の縁。細く明るく光る */}
+      {edges.map(({ position, args }, index) => (
+        <mesh key={index} position={position}>
+          <boxGeometry args={args} />
+          <meshStandardMaterial
+            color="#ffffff"
+            emissive="#ffffff"
+            emissiveIntensity={0.45}
+            roughness={0.2}
+            transparent
+            opacity={0.9}
+          />
+        </mesh>
+      ))}
       {/* 落とし口 */}
-      <mesh position={[centerX, bottom, z]} rotation-x={-Math.PI / 2}>
+      <mesh position={[centerX, bottom + 0.002, z]} rotation-x={-Math.PI / 2}>
         <planeGeometry args={[width - holeInset * 2, depth - holeInset * 2]} />
         <meshStandardMaterial color={COLOR.hole} roughness={1} />
       </mesh>
@@ -613,20 +675,35 @@ function PrizeBox({
   useEffect(() => () => face.dispose(), [face]);
 
   const radius = 1.5 * px;
+  const geometry = useMemo(
+    () => createBoxGeometry(prize.width, prize.height, prize.depth, radius),
+    [prize.width, prize.height, prize.depth, radius],
+  );
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
   return (
     <group
       position={[prize.x, prize.bottom + prize.height / 2, -prize.depth / 2]}
       rotation-y={(tilt * Math.PI) / 180}
     >
-      <RoundedBox
-        args={[prize.width, prize.height, prize.depth]}
-        radius={radius}
-        smoothness={3}
-        castShadow
-        receiveShadow
+      {/* 接地影。箱が台に溶けないよう、底のまわりを少し濃くする */}
+      <mesh
+        position-y={-prize.height / 2 + 0.002}
+        rotation-x={-Math.PI / 2}
+        renderOrder={1}
       >
-        <meshStandardMaterial color={COLOR.box} roughness={0.55} />
-      </RoundedBox>
+        <planeGeometry args={[prize.width * 1.22, prize.depth * 1.3]} />
+        <meshBasicMaterial
+          map={contactShadowTexture()}
+          transparent
+          opacity={0.72}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh geometry={geometry} castShadow receiveShadow>
+        <meshStandardMaterial vertexColors roughness={0.55} />
+      </mesh>
       <mesh position-z={prize.depth / 2 + 0.0008}>
         <planeGeometry args={[prize.width - radius, prize.height - radius]} />
         <meshStandardMaterial map={face} roughness={0.45} />
@@ -635,21 +712,48 @@ function PrizeBox({
   );
 }
 
-/** ガラスの正面。映り込みだけが見える */
-function FrontGlass({ world }: { world: World }) {
-  const { px, left, right, top, bottom } = world;
-  return (
-    <mesh position={[(left + right) / 2, (top + bottom) / 2, DEPTH.glass * px]}>
-      <planeGeometry args={[(right - left) * 1.3, (top - bottom) * 1.3]} />
-      <meshPhysicalMaterial
-        transmission={1}
-        roughness={0}
-        thickness={0.01}
-        ior={1.5}
-        envMapIntensity={0.6}
-        transparent
-        opacity={0.4}
-      />
-    </mesh>
-  );
+/**
+ * 白い化粧箱の形。側面と底をわずかに暗くして（頂点色）、上面・正面との差で立体感を出す。
+ */
+function createBoxGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  radius: number,
+): RoundedBoxGeometry {
+  const geometry = new RoundedBoxGeometry(width, height, depth, 3, radius);
+  const normals = geometry.getAttribute("normal");
+  const base = new Color(COLOR.box);
+  const colors = new Float32Array(normals.count * 3);
+  const color = new Color();
+  for (let index = 0; index < normals.count; index++) {
+    const side = Math.abs(normals.getX(index));
+    const down = Math.max(0, -normals.getY(index));
+    // 側面は 12%、底は 25% 暗く
+    color.copy(base).multiplyScalar(1 - side * 0.12 - down * 0.25);
+    color.toArray(colors, index * 3);
+  }
+  geometry.setAttribute("color", new BufferAttribute(colors, 3));
+  return geometry;
+}
+
+let contactShadow: CanvasTexture | undefined;
+
+/** 接地影のテクスチャ（ぼかした角丸の四角）。すべての箱で共有する */
+function contactShadowTexture(): CanvasTexture {
+  if (contactShadow) return contactShadow;
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.filter = "blur(7px)";
+    context.fillStyle = "rgba(40, 32, 24, 1)";
+    context.beginPath();
+    context.roundRect(size * 0.13, size * 0.15, size * 0.74, size * 0.7, 6);
+    context.fill();
+  }
+  contactShadow = new CanvasTexture(canvas);
+  return contactShadow;
 }

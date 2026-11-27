@@ -23,6 +23,11 @@ type PrizeListProps = {
    * 透明にして（大きさは保つ）、フォーカスと選択の枠だけを見せる。
    */
   overlay?: boolean;
+  /**
+   * 箱を少し傾けるか（2D 表示）。3D に切り替わる予定のときは、読み込み中の 2D 表示でも
+   * 傾けない（切り替わったときに箱が動いて見えないように）。
+   */
+  tilted?: boolean;
 };
 
 /**
@@ -36,6 +41,7 @@ export function PrizeList({
   collected,
   onSelect,
   overlay = false,
+  tilted = true,
 }: PrizeListProps) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -53,7 +59,7 @@ export function PrizeList({
   return (
     <ul
       aria-label="景品"
-      className="grid grid-cols-3 items-end gap-3 md:grid-cols-6 md:gap-3.5"
+      className="grid grid-cols-3 items-end gap-3 sm:grid-cols-4 md:gap-3.5 lg:grid-cols-6"
     >
       {works.map((work, position) => {
         const index = start + position;
@@ -73,7 +79,11 @@ export function PrizeList({
               onClick={() => onSelect(index)}
               onKeyDown={(event) => moveFocus(event, position)}
               // 3D では箱の向きを 3D 側で付ける（DOM を回すと測った位置がずれる）
-              style={overlay ? undefined : { rotate: TILTS[position % TILTS.length] }}
+              style={
+                tilted && !overlay
+                  ? { rotate: TILTS[position % TILTS.length] }
+                  : undefined
+              }
               className={`focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-4 focus-visible:outline-1 aria-pressed:ring-2 ${
                 overlay
                   ? "bg-transparent"

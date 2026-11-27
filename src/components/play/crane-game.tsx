@@ -152,8 +152,8 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                 </div>
               )}
               <FlatGlassBackdrop hidden={show3D} />
-              {/* 景品台。列数（--lot）は lots.ts の LOT_SIZE と合わせる */}
-              <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 md:[--lot:6]">
+              {/* 景品台。列数（--lot）は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6） */}
+              <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 sm:[--lot:4] lg:[--lot:6]">
                 <FlatStand hidden={show3D} />
                 {!show3D && <FlatArm position={position} />}
                 <div
@@ -167,10 +167,11 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                     collected={collected}
                     onSelect={select}
                     overlay={show3D}
+                    tilted={!use3D}
                   />
                 </div>
               </div>
-              {!show3D && <FlatGlassReflection />}
+              <FlatGlassReflection subtle={show3D} />
             </div>
 
             <div className="flex w-[92px] flex-col items-center justify-center gap-3.5 rounded-[2px] bg-[linear-gradient(180deg,#1f1f22,#141416)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] max-md:hidden">

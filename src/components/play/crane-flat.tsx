@@ -39,12 +39,19 @@ export function FlatStand({ hidden }: { hidden?: boolean }) {
   );
 }
 
-/** ガラス面の映り込み。いちばん手前に重ねる */
-export function FlatGlassReflection() {
+/**
+ * ガラス面の映り込み。いちばん手前に重ねる。
+ * 3D 表示では、重い透過処理の代わりにこの薄い斜めの光の筋を控えめに重ねる（subtle）。
+ */
+export function FlatGlassReflection({ subtle }: { subtle?: boolean }) {
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute inset-0 bg-[linear-gradient(105deg,rgba(255,255,255,0)_0%,rgba(255,255,255,0)_16%,rgba(255,255,255,0.35)_19%,rgba(255,255,255,0.08)_26%,rgba(255,255,255,0)_30%,rgba(255,255,255,0)_72%,rgba(255,255,255,0.22)_75%,rgba(255,255,255,0)_80%)]"
+      className={`pointer-events-none absolute inset-0 ${
+        subtle
+          ? "bg-[linear-gradient(105deg,rgba(255,255,255,0)_0%,rgba(255,255,255,0)_17%,rgba(255,255,255,0.16)_19.5%,rgba(255,255,255,0.04)_24%,rgba(255,255,255,0)_27%,rgba(255,255,255,0)_73%,rgba(255,255,255,0.1)_75%,rgba(255,255,255,0)_78%)]"
+          : "bg-[linear-gradient(105deg,rgba(255,255,255,0)_0%,rgba(255,255,255,0)_16%,rgba(255,255,255,0.35)_19%,rgba(255,255,255,0.08)_26%,rgba(255,255,255,0)_30%,rgba(255,255,255,0)_72%,rgba(255,255,255,0.22)_75%,rgba(255,255,255,0)_80%)]"
+      }`}
     />
   );
 }

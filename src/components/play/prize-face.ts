@@ -65,7 +65,12 @@ export function drawPrizeFace(
   context.letterSpacing = "0.8px";
   context.textBaseline = "middle";
   const labelY = inset + windowHeight + (height - inset - windowHeight) / 2;
-  context.fillText(label, inset, labelY, windowWidth - (isCollected ? 12 : 0));
+  // 入りきらないときは潰さずに「…」で切る（DOM の truncate と同じ）
+  context.fillText(
+    fitText(context, label, windowWidth - (isCollected ? 12 : 0)),
+    inset,
+    labelY,
+  );
 
   // 獲得済みの印。白い箱を崩さないよう、刻印のような小さな線だけにする（prize-list.tsx と同じ形）
   if (isCollected) {
@@ -85,6 +90,19 @@ export function drawPrizeFace(
 
   texture.needsUpdate = true;
   return texture;
+}
+
+/** 幅に収まるように末尾を「…」で切る */
+function fitText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
+  if (context.measureText(text).width <= maxWidth) return text;
+  let end = text.length;
+  while (
+    end > 1 &&
+    context.measureText(`${text.slice(0, end).trimEnd()}…`).width > maxWidth
+  ) {
+    end--;
+  }
+  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 /** object-fit: cover と同じように画像を切り抜いて描く */
