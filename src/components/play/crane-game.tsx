@@ -4,12 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { CraneController } from "@/components/play/crane-controller";
-import {
-  FlatArm,
-  FlatGlassBackdrop,
-  FlatGlassReflection,
-  FlatStand,
-} from "@/components/play/crane-flat";
+import { FlatArm, FlatGlassBackdrop, FlatStand } from "@/components/play/crane-flat";
 import { PrizeCard } from "@/components/play/prize-card";
 import { PrizeInfo } from "@/components/play/prize-info";
 import { PrizeList } from "@/components/play/prize-list";
@@ -43,7 +38,10 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const reducedEffects = useReducedEffects();
   /** 3D で表示するか。WebGL が使えない・演出オフ・「視差効果を減らす」では 2D のまま */
   const use3D = webgl && !reducedEffects;
-  /** 3D の最初の1枚を描き終えたか。それまでは 2D 表示を見せておく */
+  /**
+   * 3D の最初の1枚を描き終えたか。それまでは 2D 表示を見せておく。
+   * 描けたら 3D を 2D の上にフェードで重ねる（2D は下に残すので、途中で空白にならない）
+   */
   const [sceneReady, setSceneReady] = useState(false);
   const show3D = use3D && sceneReady;
   const onSceneReady = useCallback(() => setSceneReady(true), []);
@@ -223,9 +221,14 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                 ref={glassRef}
                 className="relative h-[340px] overflow-hidden bg-[linear-gradient(180deg,#f6f3ed_0%,#f6f3ed_82%,#e6e0d5_82%)] max-md:h-[260px]"
               >
+                {/* 2D 表示。3D の下にいつも残しておく */}
+                <FlatGlassBackdrop />
+                <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 sm:[--lot:4] lg:[--lot:6]">
+                  <FlatArm position={position} />
+                </div>
                 {use3D && layout && work && (
                   <div
-                    className={`absolute inset-0 transition-opacity duration-500 ${show3D ? "opacity-100" : "opacity-0"}`}
+                    className={`absolute inset-0 z-[1] transition-opacity duration-500 ${show3D ? "opacity-100" : "opacity-0"}`}
                   >
                     <CraneScene
                       layout={layout}
@@ -237,14 +240,13 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                     />
                   </div>
                 )}
-                <FlatGlassBackdrop hidden={show3D} />
-                {/* 景品台。列数（--lot）は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6） */}
+                {/* 景品の並び。列数（--lot）は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6）。
+                    ボタンは 3D の上に重ねる */}
                 <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 sm:[--lot:4] lg:[--lot:6]">
-                  <FlatStand hidden={show3D} />
-                  {!show3D && <FlatArm position={position} />}
+                  <FlatStand />
                   <div
                     data-measure="shelf"
-                    className="absolute inset-x-0 bottom-5.5 max-md:bottom-4"
+                    className="absolute inset-x-0 bottom-6.5 z-[2] max-md:bottom-5"
                   >
                     <PrizeList
                       works={works.slice(start, end)}
@@ -253,12 +255,10 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
                       collected={collected}
                       onSelect={select}
                       overlay={show3D}
-                      tilted={!use3D}
                       hideSelection={busy}
                     />
                   </div>
                 </div>
-                {!show3D && <FlatGlassReflection />}
               </div>
             </div>
 

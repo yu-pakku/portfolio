@@ -6,9 +6,6 @@ import type { KeyboardEvent } from "react";
 import { prizeLabel, textureSrc } from "@/data/works";
 import type { Work } from "@/types/work";
 
-/** 箱を少しずつ傾けて、手で並べたように見せる */
-const TILTS = ["-2deg", "1deg", "-1deg", "2deg", "-2deg", "1deg"];
-
 type PrizeListProps = {
   /** 今のロットに並ぶ作品 */
   works: readonly Work[];
@@ -21,13 +18,9 @@ type PrizeListProps = {
   /**
    * 3D の景品の上に重ねるとき true。見た目は 3D が描くので、ボタンの中身は
    * 透明にして（大きさは保つ）、フォーカスと選択の枠だけを見せる。
+   * 切り替わるときは、下から現れる 3D の箱と入れ替わるようにフェードで消える。
    */
   overlay?: boolean;
-  /**
-   * 箱を少し傾けるか（2D 表示）。3D に切り替わる予定のときは、読み込み中の 2D 表示でも
-   * 傾けない（切り替わったときに箱が動いて見えないように）。
-   */
-  tilted?: boolean;
   /** アームの演出中は選択の枠を消す（つかまれた箱は台を離れるので、空いた場所に枠が残らないように） */
   hideSelection?: boolean;
 };
@@ -43,7 +36,6 @@ export function PrizeList({
   collected,
   onSelect,
   overlay = false,
-  tilted = true,
   hideSelection = false,
 }: PrizeListProps) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -59,6 +51,9 @@ export function PrizeList({
     buttons.current[next]?.focus();
   }
 
+  // 2D の箱の見た目（3D に切り替わるとフェードで消える）
+  const fade = `effects-on:transition-opacity effects-on:duration-500 ${overlay ? "opacity-0" : ""}`;
+
   return (
     <ul
       aria-label="景品"
@@ -69,7 +64,9 @@ export function PrizeList({
         const isSelected = index === selected;
         const isCollected = collected.includes(work.slug);
         return (
-          <li key={work.slug} className="flex justify-center">
+          // 右に箱の側面（2D）・奥行き（3D）が見える分だけ空ける
+          <li key={work.slug} className="flex justify-center pr-2">
+            {/* 大きさは使える幅（列の幅）から決まる。広い画面でも 120px まで */}
             <button
               ref={(element) => {
                 buttons.current[position] = element;
@@ -81,41 +78,34 @@ export function PrizeList({
               tabIndex={isSelected ? 0 : -1}
               onClick={() => onSelect(index)}
               onKeyDown={(event) => moveFocus(event, position)}
-              // 3D では箱の向きを 3D 側で付ける（DOM を回すと測った位置がずれる）
-              style={
-                tilted && !overlay
-                  ? { rotate: TILTS[position % TILTS.length] }
-                  : undefined
-              }
-              className={`focus-visible:outline-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-[7px] focus-visible:outline-1 ${
-                overlay
-                  ? "bg-transparent"
-                  : "bg-[linear-gradient(90deg,#e7e5e0,#ffffff_40%,#efeee9)] shadow-[5px_12px_16px_rgba(60,50,40,0.28),inset_0_1px_0_#ffffff]"
-              } ${
+              className={`focus-visible:outline-foreground relative w-full max-w-30 cursor-pointer rounded-[2px] px-1.5 pt-1.5 pb-2 text-left outline-offset-[7px] focus-visible:outline-1 ${
                 // 選択中はシャンパンゴールドの縁取り（外側に墨色の細い線）
                 hideSelection
                   ? ""
                   : "aria-pressed:shadow-[0_0_0_3px_#f3d6a8,0_0_0_5px_#141415]"
               }`}
             >
+              {/* 白い箱（2px の墨色の輪郭線）と、陰になった右側面 */}
               <span
-                className={`relative block overflow-hidden ${overlay ? "invisible" : ""}`}
+                aria-hidden
+                className={`absolute inset-0 rounded-[2px] border-2 border-[#141415] bg-white ${fade}`}
               >
+                <span className="absolute top-1 -right-[9px] -bottom-0.5 w-[9px] rounded-r-[2px] border-2 border-l-0 border-[#141415] bg-[#d3cdc1]" />
+              </span>
+              <span className={`relative block ${fade}`}>
                 <Image
                   src={textureSrc(work)}
                   alt=""
                   width={512}
                   height={384}
-                  sizes="104px"
-                  className="block aspect-[4/3] w-full object-cover"
+                  sizes="120px"
+                  className="block aspect-[4/3] w-full border-[1.5px] border-[#141415] object-cover"
                 />
-                {/* 箱の窓のフィルムに映る光 */}
-                <span className="absolute inset-0 bg-[linear-gradient(125deg,rgba(255,255,255,0.35)_0%,rgba(255,255,255,0)_40%)]" />
               </span>
               <span
-                className={`mt-1.5 flex items-center justify-between gap-1 ${overlay ? "invisible" : ""}`}
+                className={`relative mt-1.5 flex items-center justify-between gap-1 ${fade}`}
               >
-                <span className="text-foreground truncate font-sans text-[8px] tracking-[0.1em]">
+                <span className="truncate font-sans text-[8px] font-semibold tracking-[0.08em] text-[#141415]">
                   {prizeLabel(work)}
                 </span>
                 {/* 獲得済みの印。白い箱を崩さないよう、刻印のような小さな線だけにする */}
@@ -125,7 +115,7 @@ export function PrizeList({
                     width="8"
                     height="8"
                     viewBox="0 0 8 8"
-                    className="text-muted shrink-0"
+                    className="shrink-0 text-[#141415]"
                   >
                     <path
                       d="M1.2 4.2 3.2 6.1 6.8 1.9"

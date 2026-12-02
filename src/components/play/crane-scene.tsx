@@ -33,12 +33,13 @@ import type { Work } from "@/types/work";
 type CameraRig = { fov: number; position: Vector3; target: Vector3 };
 
 const CAMERA = {
-  wide: { fov: 24, position: new Vector3(0, 1.1, 10), target: new Vector3(0, 0, 0) },
+  /** 少し見下ろして、景品の下に床の帯が見えるようにする（約 12°） */
+  wide: { fov: 24, position: new Vector3(0, 2.1, 10), target: new Vector3(0, 0, 0) },
   /**
    * スマホ（縦長のガラス）。少し引いて画角を狭め、遠近感を弱める。
    * 見下ろす角度は PC と同じにする（高さも距離に比例させる）
    */
-  narrow: { fov: 15, position: new Vector3(0, 1.76, 16), target: new Vector3(0, 0, 0) },
+  narrow: { fov: 15, position: new Vector3(0, 3.36, 16), target: new Vector3(0, 0, 0) },
 } as const satisfies Record<string, CameraRig>;
 
 /** 2D 表示と同じく、Tailwind の md（768px）未満の筐体をスマホの見え方にする */
@@ -58,14 +59,16 @@ const DEPTH = {
 
 type Vec3 = [number, number, number];
 
-/** 白い化粧箱の奥行き（幅に対する比） */
-const BOX_DEPTH_RATIO = 0.78;
+/** 白い化粧箱の奥行き（幅に対する比）。浅くして、隣の箱との隙間が見えるようにする */
+const BOX_DEPTH_RATIO = 0.5;
 
 const COLOR = {
   /** 輪郭線（墨色） */
   ink: "#141415",
   // 内装（デザインの #f6f3ee〜#c8c1b5 の範囲）
   wall: "#f6f3ed",
+  /** 光の当たらない左の壁と天井。奥行きが分かる程度に、壁の色よりわずかに暗く */
+  wallShade: "#ebe6dc",
   floor: "#e6e0d5",
   /** 落とし口 */
   hole: "#3d3933",
@@ -111,7 +114,7 @@ type World = {
   bottom: number;
   standLeft: number;
   shelf: number;
-  chute: { left: number; right: number; top: number };
+  chute: ChuteBox;
   prizes: Prize[];
   /** スロット 0（左端の景品の真上）の x と、隣の景品までの間隔 */
   slotOrigin: number;
@@ -158,6 +161,7 @@ function createWorld(layout: GlassLayout, columns: number): World {
     };
   });
   const standLeft = xAt(layout.stand.left);
+  const chute = chuteBox(layout, xAt, yAt, rig, prizes[0], px);
   const standWidth = xAt(layout.stand.left + layout.stand.width) - standLeft;
   // 景品が2個以上なら実際の間隔、1個だけなら景品台を列数で割った間隔
   const slotSpacing =
@@ -172,16 +176,41 @@ function createWorld(layout: GlassLayout, columns: number): World {
     bottom: yAt(height),
     standLeft,
     shelf: yAt(layout.shelfBottom),
-    chute: {
-      left: xAt(layout.chute.left),
-      right: xAt(layout.chute.left + layout.chute.width),
-      top: yAt(layout.chute.top),
-    },
+    chute,
     prizes,
     slotOrigin: prizes[0]?.x ?? standLeft + slotSpacing / 2,
     slotSpacing,
     armScale: height < 300 ? 0.75 : 1,
   };
+}
+
+/** 取り出し口の囲い（左右・上端と、手前・奥の面の z） */
+type ChuteBox = { left: number; right: number; top: number; front: number; back: number };
+
+/**
+ * 取り出し口の囲いの位置と大きさ。奥行きは箱と同じくらいにし、遠近で奥の縁が右へずれても
+ * 1個目の箱に重ならないよう、右端を詰める。
+ */
+function chuteBox(
+  layout: GlassLayout,
+  xAt: (x: number) => number,
+  yAt: (y: number) => number,
+  rig: CameraRig,
+  first: Prize | undefined,
+  px: number,
+): ChuteBox {
+  const left = xAt(layout.chute.left);
+  let right = xAt(layout.chute.left + layout.chute.width);
+  const depth = first?.depth ?? 50 * px;
+  const front = 20 * px;
+  const back = -depth - 6 * px;
+  if (first) {
+    // 奥の面（z = back）の x は、カメラからの距離の比で中央へ寄って見える
+    const distance = rig.position.z;
+    const limit = ((first.x - first.width / 2 - 6 * px) * (distance - back)) / distance;
+    right = Math.max(left + 24 * px, Math.min(right, limit));
+  }
+  return { left, right, top: yAt(layout.chute.top), front, back };
 }
 
 type CraneSceneProps = {
@@ -354,12 +383,13 @@ function Room({ world }: { world: World }) {
 
   return (
     <group>
+      {/* 内装は照明の陰を強く出さず、決めた色で塗る（左の壁と天井だけわずかに暗く） */}
       {/* 奥の壁 */}
       <mesh position={[centerX, centerY, -back]}>
         <planeGeometry args={[width * 1.4, height * 1.6]} />
-        <Toon color={COLOR.wall} />
+        <meshBasicMaterial color={COLOR.wall} />
       </mesh>
-      {/* 左右の壁 */}
+      {/* 左右の壁（光は左から来るので、左の壁が陰になる） */}
       {[left, right].map((x, index) => (
         <mesh
           key={x}
@@ -367,18 +397,18 @@ function Room({ world }: { world: World }) {
           rotation-y={index === 0 ? Math.PI / 2 : -Math.PI / 2}
         >
           <planeGeometry args={[roomDepth, height * 1.6]} />
-          <Toon color={COLOR.wall} />
+          <meshBasicMaterial color={index === 0 ? COLOR.wallShade : COLOR.wall} />
         </mesh>
       ))}
       {/* 天井 */}
       <mesh position={[centerX, top, roomZ]} rotation-x={Math.PI / 2}>
         <planeGeometry args={[width, roomDepth]} />
-        <Toon color={COLOR.wall} />
+        <meshBasicMaterial color={COLOR.wallShade} />
       </mesh>
       {/* 床。上の面に景品が乗る */}
       <mesh position={[centerX, shelf - floorHeight / 2, roomZ]}>
         <boxGeometry args={[width, floorHeight, roomDepth]} />
-        <Toon color={COLOR.floor} />
+        <meshBasicMaterial color={COLOR.floor} />
       </mesh>
     </group>
   );
@@ -392,14 +422,13 @@ function Chute({ world }: { world: World }) {
   const { px, chute, shelf } = world;
   const width = chute.right - chute.left;
   const height = chute.top - shelf;
-  const depth = 150 * px;
-  const front = 30 * px;
-  const back = front - depth;
+  const { front, back } = chute;
+  const depth = front - back;
   const z = front - depth / 2;
   const centerX = (chute.left + chute.right) / 2;
   const centerY = shelf + height / 2;
   const edge = LINE * px;
-  const holeInset = 8 * px;
+  const holeInset = Math.min(8 * px, width * 0.15);
 
   /** 囲いの縁（上の4辺と、縦の4本） */
   const edges: { position: Vec3; args: Vec3 }[] = [
@@ -414,31 +443,64 @@ function Chute({ world }: { world: World }) {
       })),
     ),
   ];
-  const panels: { position: Vec3; args: [number, number]; rotationY: number }[] = [
-    { position: [centerX, centerY, front], args: [width, height], rotationY: 0 },
-    { position: [chute.left, centerY, z], args: [depth, height], rotationY: Math.PI / 2 },
+  /** アクリル板（手前・奥・左右）。重なったところほど白く見える */
+  const panels: {
+    position: Vec3;
+    args: [number, number];
+    rotationY: number;
+    opacity: number;
+  }[] = [
+    {
+      position: [centerX, centerY, back],
+      args: [width, height],
+      rotationY: 0,
+      opacity: 0.22,
+    },
+    {
+      position: [chute.left, centerY, z],
+      args: [depth, height],
+      rotationY: Math.PI / 2,
+      opacity: 0.26,
+    },
     {
       position: [chute.right, centerY, z],
       args: [depth, height],
       rotationY: Math.PI / 2,
+      opacity: 0.26,
+    },
+    {
+      position: [centerX, centerY, front],
+      args: [width, height],
+      rotationY: 0,
+      opacity: 0.34,
     },
   ];
 
   return (
     <group>
       {/* アクリル板（うっすら白い） */}
-      {panels.map(({ position, args, rotationY }, index) => (
-        <mesh key={index} position={position} rotation-y={rotationY}>
+      {panels.map(({ position, args, rotationY, opacity }, index) => (
+        <mesh
+          key={index}
+          position={position}
+          rotation-y={rotationY}
+          renderOrder={2 + index}
+        >
           <planeGeometry args={args} />
           <meshBasicMaterial
             color="#ffffff"
             transparent
-            opacity={0.3}
+            opacity={opacity}
             depthWrite={false}
             side={DoubleSide}
           />
         </mesh>
       ))}
+      {/* 手前の板の映り込み（トゥーン調の斜めの光の筋 2 本）。白い板だけでは明るい壁に溶けるので */}
+      <mesh position={[centerX, centerY, front + 0.001]} renderOrder={8}>
+        <planeGeometry args={[width, height]} />
+        <meshBasicMaterial map={acrylicGlareTexture()} transparent depthWrite={false} />
+      </mesh>
       {/* アクリル板の縁（墨色の細い線） */}
       {edges.map(({ position, args }, index) => (
         <mesh key={index} position={position}>
@@ -751,7 +813,8 @@ function PrizeBox({
   const entry = useRef(entryDelay === null ? Infinity : -entryDelay);
   useEffect(() => invalidate(), [invalidate]);
 
-  const baseY = prize.bottom + prize.height / 2;
+  // 床と同じ高さだと底の稜線が床に埋もれるので、わずかに浮かせる
+  const baseY = prize.bottom + prize.height / 2 + 0.6 * px;
   const baseZ = -prize.depth / 2;
 
   useFrame((_, delta) => {
@@ -812,3 +875,31 @@ function PrizeBox({
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
+
+let acrylicGlare: CanvasTexture | undefined;
+
+/** アクリル板の映り込み（斜めの白い光の筋 2 本）。取り出し口の手前の板に貼る */
+function acrylicGlareTexture(): CanvasTexture {
+  if (acrylicGlare) return acrylicGlare;
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.fillStyle = "rgba(255, 255, 255, 0.7)";
+    const band = (x: number, width: number) => {
+      context.beginPath();
+      context.moveTo(x, size);
+      context.lineTo(x + width, size);
+      context.lineTo(x + width + size * 0.45, 0);
+      context.lineTo(x + size * 0.45, 0);
+      context.closePath();
+      context.fill();
+    };
+    band(size * 0.08, size * 0.16);
+    band(size * 0.32, size * 0.06);
+  }
+  acrylicGlare = new CanvasTexture(canvas);
+  return acrylicGlare;
+}
