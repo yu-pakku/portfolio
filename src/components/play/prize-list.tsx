@@ -87,10 +87,15 @@ export function PrizeList({
                   ? { rotate: TILTS[position % TILTS.length] }
                   : undefined
               }
-              className={`focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-4 focus-visible:outline-1 ${hideSelection ? "" : "aria-pressed:ring-2"} ${
+              className={`focus-visible:outline-foreground w-full max-w-26 cursor-pointer rounded-[1px] px-1.5 pt-1.5 pb-2 text-left outline-offset-[7px] focus-visible:outline-1 ${
                 overlay
                   ? "bg-transparent"
                   : "bg-[linear-gradient(90deg,#e7e5e0,#ffffff_40%,#efeee9)] shadow-[5px_12px_16px_rgba(60,50,40,0.28),inset_0_1px_0_#ffffff]"
+              } ${
+                // 選択中はシャンパンゴールドの縁取り（外側に墨色の細い線）
+                hideSelection
+                  ? ""
+                  : "aria-pressed:shadow-[0_0_0_3px_#f3d6a8,0_0_0_5px_#141415]"
               }`}
             >
               <span

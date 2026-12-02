@@ -3,8 +3,11 @@ import { CanvasTexture, SRGBColorSpace } from "three";
 /** テクスチャの解像度（DOM の 1px あたり何画素で描くか） */
 const SCALE = 4;
 
+/** 輪郭線（墨色） */
+const INK = "#141415";
+
 /**
- * 景品の箱の正面（白い化粧箱・作品画面が見える窓・小さな英字の作品名）を
+ * 景品の箱の正面（白い化粧箱・墨色の縁の窓・小さな英字の作品名）を
  * canvas に描いてテクスチャにする。寸法は DOM のボタン（prize-list.tsx）と揃える。
  */
 export function drawPrizeFace(
@@ -25,44 +28,24 @@ export function drawPrizeFace(
 
   context.scale(SCALE, SCALE);
 
-  // 白い化粧箱。わずかに左右の陰影を付ける
-  const paper = context.createLinearGradient(0, 0, width, 0);
-  paper.addColorStop(0, "#ecebe6");
-  paper.addColorStop(0.4, "#ffffff");
-  paper.addColorStop(1, "#f1f0eb");
-  context.fillStyle = paper;
+  // 白い化粧箱（塗りは 1 色）
+  context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
 
-  // 窓（prize-list.tsx の px-1.5 pt-1.5、4:3）
+  // 窓（prize-list.tsx の px-1.5 pt-1.5、4:3）。墨色の細い縁で囲む
   const inset = 6;
   const windowWidth = width - inset * 2;
   const windowHeight = (windowWidth * 3) / 4;
-  context.fillStyle = "#1a1a19";
-  context.fillRect(inset - 0.5, inset - 0.5, windowWidth + 1, windowHeight + 1);
   drawCover(context, image, inset, inset, windowWidth, windowHeight);
-
-  // 窓のフィルムに映る光
-  const film = context.createLinearGradient(
-    inset,
-    inset,
-    inset + windowWidth,
-    inset + windowHeight,
-  );
-  film.addColorStop(0, "rgba(255,255,255,0.32)");
-  film.addColorStop(0.4, "rgba(255,255,255,0)");
-  context.fillStyle = film;
-  context.fillRect(inset, inset, windowWidth, windowHeight);
-
-  // 窓の縁の、わずかな段差の影
-  context.strokeStyle = "rgba(0,0,0,0.18)";
-  context.lineWidth = 0.6;
+  context.strokeStyle = INK;
+  context.lineWidth = 1.5;
   context.strokeRect(inset, inset, windowWidth, windowHeight);
 
   // 作品名（小さな英字）
   const fontFamily = getComputedStyle(document.body).fontFamily;
-  context.fillStyle = "#1a1a19";
-  context.font = `400 8px ${fontFamily}`;
-  context.letterSpacing = "0.8px";
+  context.fillStyle = INK;
+  context.font = `600 8px ${fontFamily}`;
+  context.letterSpacing = "0.64px";
   context.textBaseline = "middle";
   const labelY = inset + windowHeight + (height - inset - windowHeight) / 2;
   // 入りきらないときは潰さずに「…」で切る（DOM の truncate と同じ）
@@ -76,7 +59,7 @@ export function drawPrizeFace(
   if (isCollected) {
     context.save();
     context.translate(inset + windowWidth - 8, labelY - 4);
-    context.strokeStyle = "#5a5853";
+    context.strokeStyle = INK;
     context.lineWidth = 1;
     context.lineCap = "round";
     context.lineJoin = "round";

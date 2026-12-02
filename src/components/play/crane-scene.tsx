@@ -1,22 +1,22 @@
 "use client";
 
-import { Environment, Lightformer, RoundedBox } from "@react-three/drei";
+import { Edges, Outlines } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import {
-  BufferAttribute,
   CanvasTexture,
   Color,
+  DataTexture,
   DoubleSide,
-  NeutralToneMapping,
+  NearestFilter,
   PerspectiveCamera,
   Plane,
   Raycaster,
+  RedFormat,
   Vector2,
   Vector3,
 } from "three";
-import type { DirectionalLight, Group, Mesh, MeshBasicMaterial } from "three";
+import type { Group, Mesh } from "three";
 import type { CraneController, CraneState } from "@/components/play/crane-controller";
 import { drawPrizeFace, loadImage } from "@/components/play/prize-face";
 import type { GlassLayout } from "@/components/play/use-glass-layout";
@@ -24,7 +24,7 @@ import { prizeLabel, textureSrc } from "@/data/works";
 import type { Work } from "@/types/work";
 
 /**
- * ガラスの中の 3D（筐体の内部・照明・景品・アーム）。
+ * ガラスの中の 3D（筐体の内部・景品・アーム）。トゥーン調：明暗 2 段の塗りと、墨色の細い輪郭線。
  * 位置はすべて DOM の測定結果（GlassLayout）から決める。景品の箱の正面は、
  * 同じ位置にある DOM のボタンとぴったり重なる（クリック・キーボード操作は DOM で受ける）。
  */
@@ -56,27 +56,29 @@ const DEPTH = {
   glass: 70,
 };
 
-/** 箱を少しずつ傾けて、手で並べたように見せる（度。上から見た向き） */
-const TILTS = [-3, 2, -1.5, 3, -2, 1.5];
-
 type Vec3 = [number, number, number];
 
 /** 白い化粧箱の奥行き（幅に対する比） */
 const BOX_DEPTH_RATIO = 0.78;
 
 const COLOR = {
-  // 内装はデザインの #f6f3ee〜#c8c1b5 の範囲で、上ほど明るく
-  wall: "#efebe4",
-  sideWall: "#e2ddd4",
-  ceiling: "#f6f3ee",
-  stand: "#c8c1b5",
-  /** 落とし口。真っ黒にせず、濃いグレーで目立ちすぎないように */
-  hole: "#5b5750",
-  metal: "#dedbd4",
-  box: "#f7f6f2",
-  /** 照明。電球色を少し白に寄せる */
-  light: "#fff9f0",
+  /** 輪郭線（墨色） */
+  ink: "#141415",
+  // 内装（デザインの #f6f3ee〜#c8c1b5 の範囲）
+  wall: "#f6f3ed",
+  floor: "#e6e0d5",
+  /** 落とし口 */
+  hole: "#3d3933",
+  rail: "#dcd8d0",
+  carriage: "#ece9e2",
+  hub: "#d9d5cd",
+  box: "#ffffff",
+  /** 陰の色。光の当たらない面は、元の色にこの色を掛けた色になる（白い箱の右側面がこの色） */
+  shade: "#d3cdc1",
 };
+
+/** 輪郭線の太さ（CSS px） */
+const LINE = 1.5;
 
 function createCamera(rig: CameraRig, aspect: number): PerspectiveCamera {
   const camera = new PerspectiveCamera(rig.fov, aspect, 0.1, 80);
@@ -212,19 +214,16 @@ export default function CraneScene({
       aria-hidden
       frameloop="demand"
       dpr={[1, 1.75]}
-      shadows="percentage"
+      // トゥーン調は色をそのまま出す（トーンマッピングしない）
+      flat
       camera={{ fov: world.camera.fov, near: 0.1, far: 80 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
-      onCreated={({ gl }) => {
-        gl.toneMapping = NeutralToneMapping;
-        gl.toneMappingExposure = 1;
-      }}
       className="!absolute inset-0"
     >
       {/* アームの状態を最初に進めてから、アームと景品を描く */}
       <ControllerDriver controller={controller} world={world} />
       <CameraSync rig={world.camera} />
-      <Lights world={world} />
+      <Lights />
       <Room world={world} />
       <Chute world={world} />
       <Rail world={world} />
@@ -291,101 +290,56 @@ function Ready({ onReady }: { onReady: () => void }) {
 }
 
 /**
- * 照明。天井の電球色の照明から、景品台へ柔らかく光を落とす。
- * 金属とガラスの映り込みは、Lightformer で作った環境マップで出す（外部のファイルは読まない）。
+ * 照明。陰の色の環境光と、左上手前からの平行光だけ。
+ * 明暗 2 段のトゥーン材質なので、光の当たる面は元の色そのまま、当たらない面は
+ * 元の色 × 陰の色（COLOR.shade）になる。影は落とさない。
  */
-function Lights({ world }: { world: World }) {
-  const invalidate = useThree((state) => state.invalidate);
-  const { px, left, right, top, shelf } = world;
-  const width = right - left;
-  const depth = DEPTH.back * px;
-  const lightRef = useRef<DirectionalLight>(null);
-
-  useLayoutEffect(() => {
-    const light = lightRef.current;
-    if (!light) return;
-    const camera = light.shadow.camera;
-    camera.left = -width * 0.7;
-    camera.right = width * 0.7;
-    camera.top = depth * 1.5;
-    camera.bottom = -depth * 1.5;
-    camera.near = 0.1;
-    camera.far = 30;
-    camera.updateProjectionMatrix();
-    light.target.position.set(0, shelf, -depth / 2);
-    light.target.updateMatrixWorld();
-    invalidate();
-  }, [invalidate, width, depth, shelf]);
-
+function Lights() {
+  const { ambient, direct } = useMemo(() => {
+    const ambient = new Color(COLOR.shade);
+    // 環境光 + 平行光 = 白 になるようにする（光の当たる面が元の色になる）
+    const direct = new Color(1 - ambient.r, 1 - ambient.g, 1 - ambient.b);
+    return { ambient, direct };
+  }, []);
   return (
     <>
-      <Environment resolution={128} frames={1}>
-        {/* 天井の照明 */}
-        <Lightformer
-          form="rect"
-          intensity={2.4}
-          color={COLOR.light}
-          position={[0, 5, 0]}
-          rotation-x={Math.PI / 2}
-          scale={[10, 2, 1]}
-        />
-        {/* 左右の壁からの柔らかい反射 */}
-        <Lightformer
-          form="rect"
-          intensity={0.8}
-          color="#f3efe8"
-          position={[-5, 1, 0]}
-          rotation-y={Math.PI / 2}
-          scale={[8, 4, 1]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={0.8}
-          color="#f3efe8"
-          position={[5, 1, 0]}
-          rotation-y={-Math.PI / 2}
-          scale={[8, 4, 1]}
-        />
-        {/* 正面（見ている人の後ろ）のスタジオの明るさ */}
-        <Lightformer
-          form="rect"
-          intensity={0.5}
-          color="#e5e2dc"
-          position={[0, 0, 8]}
-          rotation-y={Math.PI}
-          scale={[12, 6, 1]}
-        />
-      </Environment>
-
-      <hemisphereLight args={["#fffbf5", "#c8c1b5", 1.45]} />
-      <directionalLight
-        ref={lightRef}
-        castShadow
-        color={COLOR.light}
-        intensity={1.9}
-        position={[left * 0.2, top + 3, 3]}
-        shadow-mapSize={[2048, 1024]}
-        shadow-radius={6}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.02}
-      />
-      {/* 天井の照明の真下を少し明るく */}
-      <spotLight
-        color={COLOR.light}
-        intensity={12}
-        angle={1}
-        penumbra={1}
-        decay={2}
-        position={[0, top - 0.05, -depth * 0.3]}
-        target-position={[0, shelf, -depth * 0.3]}
-      />
+      <ambientLight color={ambient} intensity={Math.PI} />
+      <directionalLight color={direct} intensity={Math.PI} position={[-4, 7, 5]} />
     </>
   );
 }
 
-/** 筐体の内部（奥の壁・左右の壁・天井・天井の照明） */
+let toonRamp: DataTexture | undefined;
+
+/** 明暗 2 段の gradientMap（すべての材質で共有する） */
+function toonGradient(): DataTexture {
+  if (toonRamp) return toonRamp;
+  toonRamp = new DataTexture(new Uint8Array([0, 255]), 2, 1, RedFormat);
+  toonRamp.minFilter = NearestFilter;
+  toonRamp.magFilter = NearestFilter;
+  toonRamp.generateMipmaps = false;
+  toonRamp.needsUpdate = true;
+  return toonRamp;
+}
+
+function Toon({ color }: { color: string }) {
+  return <meshToonMaterial color={color} gradientMap={toonGradient()} />;
+}
+
+/** 箱の稜線（墨色の細い線） */
+function InkEdges() {
+  return <Edges color={COLOR.ink} lineWidth={LINE} threshold={20} />;
+}
+
+/** 丸い部品の輪郭（シルエット）。太さは描画バッファの画素で指定する */
+function InkOutline() {
+  const dpr = useThree((state) => state.viewport.dpr);
+  return <Outlines color={COLOR.ink} thickness={LINE * dpr} />;
+}
+
+/** 筐体の内部（奥の壁・左右の壁・天井・床）。景品は床に直接並ぶ（台座は置かない） */
 function Room({ world }: { world: World }) {
-  const { px, left, right, top, bottom } = world;
+  const { px, left, right, top, bottom, shelf } = world;
   const width = right - left;
   const back = DEPTH.back * px;
   const height = top - bottom;
@@ -395,13 +349,15 @@ function Room({ world }: { world: World }) {
   const front = DEPTH.glass * px;
   const roomDepth = back + front;
   const roomZ = (front - back) / 2;
+  // 床の厚み。手前の面は画面の下まで続ける
+  const floorHeight = shelf - bottom + 60 * px;
 
   return (
     <group>
       {/* 奥の壁 */}
-      <mesh position={[centerX, centerY, -back]} receiveShadow>
+      <mesh position={[centerX, centerY, -back]}>
         <planeGeometry args={[width * 1.4, height * 1.6]} />
-        <meshStandardMaterial color={COLOR.wall} roughness={0.92} />
+        <Toon color={COLOR.wall} />
       </mesh>
       {/* 左右の壁 */}
       {[left, right].map((x, index) => (
@@ -409,72 +365,40 @@ function Room({ world }: { world: World }) {
           key={x}
           position={[x, centerY, roomZ]}
           rotation-y={index === 0 ? Math.PI / 2 : -Math.PI / 2}
-          receiveShadow
         >
           <planeGeometry args={[roomDepth, height * 1.6]} />
-          <meshStandardMaterial color={COLOR.sideWall} roughness={0.9} />
+          <Toon color={COLOR.wall} />
         </mesh>
       ))}
       {/* 天井 */}
       <mesh position={[centerX, top, roomZ]} rotation-x={Math.PI / 2}>
         <planeGeometry args={[width, roomDepth]} />
-        <meshStandardMaterial color={COLOR.ceiling} roughness={0.9} />
+        <Toon color={COLOR.wall} />
       </mesh>
-      {/* 天井の照明（光る帯） */}
-      <mesh position={[centerX, top - 1.5 * px, -back * 0.25]}>
-        <boxGeometry args={[width, 3 * px, back * 0.5]} />
-        <meshBasicMaterial color="#ffffff" toneMapped={false} />
-      </mesh>
-      {/* 景品台 */}
-      <Stand world={world} />
-      {/* 取り出し口の下の床 */}
-      <mesh
-        position={[centerX, bottom - 2 * px, roomZ]}
-        rotation-x={-Math.PI / 2}
-        receiveShadow
-      >
-        <planeGeometry args={[width, roomDepth]} />
-        <meshStandardMaterial color={COLOR.stand} roughness={0.85} />
+      {/* 床。上の面に景品が乗る */}
+      <mesh position={[centerX, shelf - floorHeight / 2, roomZ]}>
+        <boxGeometry args={[width, floorHeight, roomDepth]} />
+        <Toon color={COLOR.floor} />
       </mesh>
     </group>
   );
 }
 
-/** 景品台（取り出し口の右から奥まで続く台） */
-function Stand({ world }: { world: World }) {
-  const { px, right, standLeft, shelf, bottom } = world;
-  const back = DEPTH.back * px;
-  const front = DEPTH.standFront * px;
-  const width = right - standLeft;
-  // 手前の面は画面の下まで続ける
-  const height = shelf - bottom + 60 * px;
-  return (
-    <mesh
-      position={[standLeft + width / 2, shelf - height / 2, (front - back) / 2]}
-      receiveShadow
-      castShadow
-    >
-      <boxGeometry args={[width, height, front + back]} />
-      <meshStandardMaterial color={COLOR.stand} roughness={0.8} />
-    </mesh>
-  );
-}
-
 /**
  * 取り出し口（アクリルの囲いと、落とし口）。
- * 重い透過処理は使わず、うっすら白い板と、光を拾う細い縁で存在を見せる。
+ * 重い透過処理は使わず、うっすら白い板と墨色の細い縁で表す。
  */
 function Chute({ world }: { world: World }) {
-  const { px, chute, bottom } = world;
+  const { px, chute, shelf } = world;
   const width = chute.right - chute.left;
-  const height = chute.top - bottom;
+  const height = chute.top - shelf;
   const depth = 150 * px;
   const front = 30 * px;
   const back = front - depth;
   const z = front - depth / 2;
   const centerX = (chute.left + chute.right) / 2;
-  const centerY = bottom + height / 2;
-  const edge = 1.4 * px;
+  const centerY = shelf + height / 2;
+  const edge = LINE * px;
   const holeInset = 8 * px;
 
   /** 囲いの縁（上の4辺と、縦の4本） */
@@ -502,40 +426,30 @@ function Chute({ world }: { world: World }) {
 
   return (
     <group>
-      {/* アクリル板（うっすら白く、映り込みを少し拾う） */}
+      {/* アクリル板（うっすら白い） */}
       {panels.map(({ position, args, rotationY }, index) => (
         <mesh key={index} position={position} rotation-y={rotationY}>
           <planeGeometry args={args} />
-          <meshStandardMaterial
+          <meshBasicMaterial
             color="#ffffff"
             transparent
-            opacity={0.14}
-            roughness={0.05}
-            metalness={0}
-            envMapIntensity={1.5}
+            opacity={0.3}
             depthWrite={false}
             side={DoubleSide}
           />
         </mesh>
       ))}
-      {/* アクリル板の縁。細く明るく光る */}
+      {/* アクリル板の縁（墨色の細い線） */}
       {edges.map(({ position, args }, index) => (
         <mesh key={index} position={position}>
           <boxGeometry args={args} />
-          <meshStandardMaterial
-            color="#ffffff"
-            emissive="#ffffff"
-            emissiveIntensity={0.45}
-            roughness={0.2}
-            transparent
-            opacity={0.9}
-          />
+          <meshBasicMaterial color={COLOR.ink} />
         </mesh>
       ))}
       {/* 落とし口 */}
-      <mesh position={[centerX, bottom + 0.002, z]} rotation-x={-Math.PI / 2}>
+      <mesh position={[centerX, shelf + 0.002, z]} rotation-x={-Math.PI / 2}>
         <planeGeometry args={[width - holeInset * 2, depth - holeInset * 2]} />
-        <meshStandardMaterial color={COLOR.hole} roughness={1} />
+        <meshBasicMaterial color={COLOR.hole} />
       </mesh>
     </group>
   );
@@ -547,9 +461,10 @@ function Rail({ world }: { world: World }) {
   const inset = (world.armScale < 1 ? 12 : 24) * px;
   const width = right - left - inset * 2;
   return (
-    <mesh position={[(left + right) / 2, top - 22 * px, armZ(world)]} castShadow>
-      <boxGeometry args={[width, 4 * px, 14 * px]} />
-      <meshStandardMaterial color={COLOR.metal} metalness={1} roughness={0.3} />
+    <mesh position={[(left + right) / 2, top - 22 * px, armZ(world)]}>
+      <boxGeometry args={[width, 6 * px, 14 * px]} />
+      <Toon color={COLOR.rail} />
+      <InkEdges />
     </mesh>
   );
 }
@@ -703,33 +618,25 @@ function Arm({ world, controller }: { world: World; controller: CraneController 
       position={[slotX(world, controller.state.slot), railY, armZ(world)]}
     >
       {/* レールを走る台車 */}
-      <RoundedBox
-        args={[46 * unit, 12 * unit, 30 * unit]}
-        radius={2 * unit}
-        smoothness={2}
-        position-y={-8 * unit}
-        castShadow
-      >
-        <Metal />
-      </RoundedBox>
-      {/* ワイヤー（長さ 1 の円柱を伸ばして使う） */}
-      <mesh ref={cable} castShadow>
+      <mesh position-y={-8 * unit}>
+        <boxGeometry args={[46 * unit, 12 * unit, 30 * unit]} />
+        <Toon color={COLOR.carriage} />
+        <InkEdges />
+      </mesh>
+      {/* ワイヤー（長さ 1 の円柱を伸ばして使う）。墨色の線 */}
+      <mesh ref={cable}>
         <cylinderGeometry args={[0.9 * unit, 0.9 * unit, 1, 8]} />
-        <Metal roughness={0.2} />
+        <meshBasicMaterial color={COLOR.ink} />
       </mesh>
       {/* 爪の付け根 */}
       <group ref={hub}>
-        <mesh position-y={-13 * unit} castShadow>
+        <mesh position-y={-13 * unit}>
           <cylinderGeometry args={[15 * unit, 17 * unit, 26 * unit, 32]} />
-          <Metal />
+          <Toon color={COLOR.hub} />
+          <InkEdges />
+          <InkOutline />
         </mesh>
-        <mesh position-y={-26 * unit} scale-y={0.35} castShadow>
-          <sphereGeometry
-            args={[17 * unit, 32, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]}
-          />
-          <Metal />
-        </mesh>
-        {/* 左右2本の爪。白い箱の左右の側面をはさむ */}
+        {/* 左右2本の爪（墨色）。白い箱の左右の側面をはさむ */}
         {[0, 1].map((index) => (
           <group
             key={index}
@@ -743,15 +650,15 @@ function Arm({ world, controller }: { world: World; controller: CraneController 
               position-x={ARM.pivotRadius * unit}
               rotation-z={ARM.restAngle}
             >
-              <mesh position-y={(-ARM.claw / 2) * unit} castShadow>
-                <boxGeometry args={[4.5 * unit, ARM.claw * unit, ARM.clawWidth * unit]} />
-                <Metal />
+              <mesh position-y={(-ARM.claw / 2) * unit}>
+                <boxGeometry args={[4 * unit, ARM.claw * unit, ARM.clawWidth * unit]} />
+                <meshBasicMaterial color={COLOR.ink} />
               </mesh>
               {/* 先端は内側に曲げる */}
               <group position-y={-(ARM.claw - 1) * unit} rotation-z={-0.9}>
-                <mesh position-y={-6 * unit} castShadow>
-                  <boxGeometry args={[4.5 * unit, 12 * unit, ARM.clawWidth * unit]} />
-                  <Metal />
+                <mesh position-y={-6 * unit}>
+                  <boxGeometry args={[4 * unit, 12 * unit, ARM.clawWidth * unit]} />
+                  <meshBasicMaterial color={COLOR.ink} />
                 </mesh>
               </group>
             </group>
@@ -759,17 +666,6 @@ function Arm({ world, controller }: { world: World; controller: CraneController 
         ))}
       </group>
     </group>
-  );
-}
-
-function Metal({ roughness = 0.28 }: { roughness?: number }) {
-  return (
-    <meshStandardMaterial
-      color={COLOR.metal}
-      metalness={1}
-      roughness={roughness}
-      envMapIntensity={1.2}
-    />
   );
 }
 
@@ -807,7 +703,6 @@ function Prizes({
             work={work}
             image={image}
             isCollected={collected.includes(prize.slug)}
-            tilt={TILTS[index % TILTS.length]}
             controller={controller}
             entryDelay={animateEntry ? index * 0.06 : null}
           />
@@ -827,7 +722,6 @@ function PrizeBox({
   work,
   image,
   isCollected,
-  tilt,
   controller,
   entryDelay,
 }: {
@@ -837,7 +731,6 @@ function PrizeBox({
   work: Work;
   image: HTMLImageElement;
   isCollected: boolean;
-  tilt: number;
   controller: CraneController;
   /** ロットの入れ替えで現れるときの待ち時間（秒）。null なら最初から台に乗っている */
   entryDelay: number | null;
@@ -852,15 +745,7 @@ function PrizeBox({
   );
   useEffect(() => () => face.dispose(), [face]);
 
-  const radius = 1.5 * px;
-  const geometry = useMemo(
-    () => createBoxGeometry(prize.width, prize.height, prize.depth, radius),
-    [prize.width, prize.height, prize.depth, radius],
-  );
-  useEffect(() => () => geometry.dispose(), [geometry]);
-
   const box = useRef<Group>(null);
-  const shadow = useRef<MeshBasicMaterial>(null);
   const invalidate = useThree((state) => state.invalidate);
   /** ロットの入れ替えで現れてからの秒数 */
   const entry = useRef(entryDelay === null ? Infinity : -entryDelay);
@@ -868,7 +753,6 @@ function PrizeBox({
 
   const baseY = prize.bottom + prize.height / 2;
   const baseZ = -prize.depth / 2;
-  const tiltRadians = (tilt * Math.PI) / 180;
 
   useFrame((_, delta) => {
     const group = box.current;
@@ -878,15 +762,12 @@ function PrizeBox({
     let y = baseY;
     let z = baseZ;
     let rotationX = 0;
-    /** 台に乗っている度合い（接地影の濃さ） */
-    let grounded = 1;
 
     if (state.held === index) {
       // アームにつかまれている
       const pose = armPose(world, state);
       x = pose.x;
       y = pose.hubY - pose.heldOffset;
-      grounded = clamp(1 - (y - baseY) / (prize.height * 0.5), 0, 1);
     } else if (state.falling?.index === index) {
       // 取り出し口に落ちる（落とし口の下へ消える）
       const pose = armPose(world, { ...state, held: index });
@@ -895,103 +776,39 @@ function PrizeBox({
       x = pose.x;
       y = fromY - (fromY - (world.bottom - prize.height)) * t * t;
       rotationX = 0.5 * t * t;
-      grounded = 0;
     } else if (state.refill?.index === index) {
       // 景品台に奥から補充される
       z = baseZ - ENTRY.distance * prize.depth * (1 - easeOut(state.refill.progress));
-      grounded = state.refill.progress;
     } else if (entry.current < ENTRY.duration) {
       entry.current += Math.min(delta, 1 / 20);
       const t = clamp(entry.current / ENTRY.duration, 0, 1);
       z = baseZ - ENTRY.distance * prize.depth * (1 - easeOut(t));
-      grounded = t;
       group.visible = entry.current > 0;
       invalidate();
     }
 
     group.position.set(x, y, z);
-    group.rotation.set(rotationX, tiltRadians, 0);
+    group.rotation.set(rotationX, 0, 0);
     if (entry.current >= 0) group.visible = true;
-    if (shadow.current) shadow.current.opacity = 0.72 * grounded;
   });
 
   return (
-    <>
-      {/* 接地影。箱が台に溶けないよう、底のまわりを少し濃くする。台に置いたまま動かない */}
-      <mesh
-        position={[prize.x, prize.bottom + 0.002, baseZ]}
-        rotation={[-Math.PI / 2, 0, -tiltRadians]}
-        renderOrder={1}
-      >
-        <planeGeometry args={[prize.width * 1.22, prize.depth * 1.3]} />
-        <meshBasicMaterial
-          ref={shadow}
-          map={contactShadowTexture()}
-          transparent
-          opacity={0.72}
-          depthWrite={false}
-          toneMapped={false}
-        />
+    <group ref={box} position={[prize.x, baseY, baseZ]}>
+      {/* 白い箱。光の当たらない右側面だけが 1 段暗くなる */}
+      <mesh>
+        <boxGeometry args={[prize.width, prize.height, prize.depth]} />
+        <Toon color={COLOR.box} />
+        <InkEdges />
       </mesh>
-      <group ref={box} position={[prize.x, baseY, baseZ]} rotation-y={tiltRadians}>
-        <mesh geometry={geometry} castShadow receiveShadow>
-          <meshStandardMaterial vertexColors roughness={0.55} />
-        </mesh>
-        <mesh position-z={prize.depth / 2 + 0.0008}>
-          <planeGeometry args={[prize.width - radius, prize.height - radius]} />
-          <meshStandardMaterial map={face} roughness={0.45} />
-        </mesh>
-      </group>
-    </>
+      {/* 正面（窓と作品名）。稜線を隠さないよう少し小さくする */}
+      <mesh position-z={prize.depth / 2 + 0.0005}>
+        <planeGeometry args={[prize.width - LINE * px, prize.height - LINE * px]} />
+        <meshBasicMaterial map={face} />
+      </mesh>
+    </group>
   );
 }
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
-
-/**
- * 白い化粧箱の形。側面と底をわずかに暗くして（頂点色）、上面・正面との差で立体感を出す。
- */
-function createBoxGeometry(
-  width: number,
-  height: number,
-  depth: number,
-  radius: number,
-): RoundedBoxGeometry {
-  const geometry = new RoundedBoxGeometry(width, height, depth, 3, radius);
-  const normals = geometry.getAttribute("normal");
-  const base = new Color(COLOR.box);
-  const colors = new Float32Array(normals.count * 3);
-  const color = new Color();
-  for (let index = 0; index < normals.count; index++) {
-    const side = Math.abs(normals.getX(index));
-    const down = Math.max(0, -normals.getY(index));
-    // 側面は 12%、底は 25% 暗く
-    color.copy(base).multiplyScalar(1 - side * 0.12 - down * 0.25);
-    color.toArray(colors, index * 3);
-  }
-  geometry.setAttribute("color", new BufferAttribute(colors, 3));
-  return geometry;
-}
-
-let contactShadow: CanvasTexture | undefined;
-
-/** 接地影のテクスチャ（ぼかした角丸の四角）。すべての箱で共有する */
-function contactShadowTexture(): CanvasTexture {
-  if (contactShadow) return contactShadow;
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const context = canvas.getContext("2d");
-  if (context) {
-    context.filter = "blur(7px)";
-    context.fillStyle = "rgba(40, 32, 24, 1)";
-    context.beginPath();
-    context.roundRect(size * 0.13, size * 0.15, size * 0.74, size * 0.7, 6);
-    context.fill();
-  }
-  contactShadow = new CanvasTexture(canvas);
-  return contactShadow;
-}
