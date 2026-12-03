@@ -1,12 +1,13 @@
 /**
- * UFOキャッチャーのアームの動き（3D 表示のとき）。
+ * UFOキャッチャーのアームの動き。
  *
  * 位置は「スロット」で持つ。0 が左端の景品の真上、1 がその右の景品の真上……。
  * 画面の大きさに依存しないので、リサイズや画面の回転で測り直しても位置がずれない。
  * 取り出し口は左端の景品より左にあるので、負のスロットになる。
  *
- * React からは操作（press / release / grab / skip / moveTo）を呼び、3D の側は
- * 毎フレーム step() を呼んで state を読む。物理演算は使わず、選んだ景品は必ず取れる。
+ * React からは操作（press / release / grab / skip / moveTo）を呼び、アームの表示
+ * （crane-flat.tsx）が毎フレーム step() を呼んで state を読む。
+ * 物理演算は使わず、選んだ景品は必ず取れる（揺れは表示の側で付ける見た目だけ）。
  */
 
 export type CranePhase =
@@ -60,6 +61,18 @@ export type CraneEvents = {
   onBusyChange: (busy: boolean) => void;
   /** アームが端にいるか（← → ボタンを押せなくする） */
   onEdgeChange: (edge: { atMin: boolean; atMax: boolean }) => void;
+  /** 景品台を離れている景品・補充されている景品が変わった */
+  onShelfChange: (shelf: ShelfState) => void;
+};
+
+/**
+ * 景品台の様子（ロット内の番号）。
+ * carried：アームが運んでいる・落ちている景品（台からは消す）。
+ * refill：台に補充されている景品（奥から現れる動きを見せる）。
+ */
+export type ShelfState = {
+  carried: { index: number; falling: boolean } | null;
+  refill: number | null;
 };
 
 /** 速さ（スロット / 秒） */
@@ -127,8 +140,14 @@ export class CraneController {
   private lastSelected = -1;
   private lastBusy = false;
   private lastEdge = { atMin: true, atMax: false };
-  /** 3D に「次のフレームを描いて」と頼む（frameloop="demand"） */
+  private lastShelf: ShelfState = { carried: null, refill: null };
+  /** 表示に「フレームを回して」と頼む（止まっている間は回さない） */
   private wake: () => void = () => {};
+  /**
+   * 位置を飛ばした回数（reset・skip）。表示の側はこれが変わったら、
+   * 揺れを起こさずにその場へ置き直す
+   */
+  generation = 0;
 
   setEvents(events: Partial<CraneEvents>) {
     this.events = events;
@@ -150,15 +169,16 @@ export class CraneController {
     return BUSY_PHASES.includes(this.state.phase);
   }
 
-  /** 何か動いているか（動いている間は 3D を描き続ける） */
+  /** 何か動いているか（動いている間は表示がフレームを回し続ける） */
   get active(): boolean {
     const { phase, falling, refill } = this.state;
     return phase !== "idle" || falling !== null || refill !== null;
   }
 
-  /** 演出を止めて、指定のスロットで待機にする（ロットの入れ替え・2D 表示への切り替え） */
+  /** 演出を止めて、指定のスロットで待機にする（ロットの入れ替え・演出オフへの切り替え） */
   reset(slot: number) {
     this.finishGrab();
+    this.generation++;
     this.state = {
       phase: "idle",
       target: clamp(slot, 0, this.count - 1),
@@ -228,6 +248,7 @@ export class CraneController {
   skip() {
     if (!this.busy) return;
     this.finishGrab();
+    this.generation++;
     const { state } = this;
     state.phase = "idle";
     state.slot = this.state.target;
@@ -362,6 +383,23 @@ export class CraneController {
     if (edge.atMin !== this.lastEdge.atMin || edge.atMax !== this.lastEdge.atMax) {
       this.lastEdge = edge;
       this.events.onEdgeChange?.(edge);
+    }
+    const carriedIndex = state.held ?? state.falling?.index ?? null;
+    const shelf: ShelfState = {
+      carried:
+        carriedIndex === null
+          ? null
+          : { index: carriedIndex, falling: state.falling !== null },
+      refill: state.refill?.index ?? null,
+    };
+    const last = this.lastShelf;
+    if (
+      shelf.refill !== last.refill ||
+      shelf.carried?.index !== last.carried?.index ||
+      shelf.carried?.falling !== last.carried?.falling
+    ) {
+      this.lastShelf = shelf;
+      this.events.onShelfChange?.(shelf);
     }
   }
 }

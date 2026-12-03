@@ -1,57 +1,44 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { CraneController } from "@/components/play/crane-controller";
-import { FlatArm, FlatGlassBackdrop, FlatStand } from "@/components/play/crane-flat";
+import { CraneController, type ShelfState } from "@/components/play/crane-controller";
+import { CraneArm, FlatGlassBackdrop } from "@/components/play/crane-flat";
 import { PrizeCard } from "@/components/play/prize-card";
 import { PrizeInfo } from "@/components/play/prize-info";
 import { PrizeList } from "@/components/play/prize-list";
-import { useGlassLayout } from "@/components/play/use-glass-layout";
 import { useReducedEffects, useSound } from "@/components/options/options-provider";
 import { lotCount, lotOf, lotRange, useLotSize } from "@/lib/lots";
 import { addCollected } from "@/lib/save-data";
 import { useCollected } from "@/lib/use-collected";
-import { useWebGL } from "@/lib/webgl";
 import type { Work } from "@/types/work";
-
-/** ガラスの中の 3D。読み込み中も 2D 表示のまま操作できる */
-const CraneScene = dynamic(() => import("@/components/play/crane-scene"), { ssr: false });
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
 /**
  * UFOキャッチャー（/play）。
- * 3D 表示では、← → を押している間アームが横に動き、GRAB で下ろして景品を取る。
+ * ← → を押している間アームが横に動き、GRAB で下ろして景品を取る。アームはチェーンで吊られ、
+ * 動き出し・止まるとき・持ち上げるときに揺れる（見た目だけ）。
  * 下降中にいちばん近い景品へ吸い寄せるので、必ず取れる（物理演算は使わない）。
  * 景品を直接選ぶと、アームが自動でその上へ動く。演出中は GRAB か Esc で獲得まで飛ばせる。
- * 2D 表示（WebGL が使えない・演出オフ・「視差効果を減らす」）では、← → で景品を1つずつ選び、
- * GRAB ですぐに獲得する。
- * どちらでも操作はすべて DOM のボタンで行い、作品情報は選んだ時点で下に出す。
+ * 演出オフ・「視差効果を減らす」では、← → で景品を1つずつ選び、GRAB ですぐに獲得する
+ * （アームは選んだ景品の上にすぐ移り、揺れない）。
+ * 操作はすべて DOM のボタンで行い、作品情報は選んだ時点で下に出す。
  */
 export function CraneGame({ works }: { works: readonly Work[] }) {
   const play = useSound();
   const collected = useCollected();
   const lotSize = useLotSize();
-  const webgl = useWebGL();
-  const reducedEffects = useReducedEffects();
-  /** 3D で表示するか。WebGL が使えない・演出オフ・「視差効果を減らす」では 2D のまま */
-  const use3D = webgl && !reducedEffects;
-  /**
-   * 3D の最初の1枚を描き終えたか。それまでは 2D 表示を見せておく。
-   * 描けたら 3D を 2D の上にフェードで重ねる（2D は下に残すので、途中で空白にならない）
-   */
-  const [sceneReady, setSceneReady] = useState(false);
-  const show3D = use3D && sceneReady;
-  const onSceneReady = useCallback(() => setSceneReady(true), []);
-  const glassRef = useRef<HTMLDivElement>(null);
-  /** アームの動き（3D 表示のとき） */
+  /** アームを動かして取るか。演出オフ・「視差効果を減らす」では動かさない */
+  const animated = !useReducedEffects();
+  /** アームの動き */
   const [controller] = useState(() => new CraneController());
   /** アームの演出中か */
   const [busy, setBusy] = useState(false);
   /** アームが左右の端にいるか */
   const [edge, setEdge] = useState({ atMin: true, atMax: false });
+  /** 運ばれて台から消えている箱・補充されている箱 */
+  const [shelf, setShelf] = useState<ShelfState>({ carried: null, refill: null });
 
   /** 選択中の作品（全体の番号）。ロットはここから決まる */
   const [selected, setSelected] = useState(0);
@@ -64,9 +51,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const lots = lotCount(total, lotSize);
   const lot = lotOf(selected, lotSize);
   const { start, end } = lotRange(lot, lotSize, total);
-  const position = selected - start;
   const work = works[selected];
-  const layout = useGlassLayout(glassRef, `${start}-${end}`);
 
   /** 獲得。選んだ景品は必ず取れる。取った景品は台に戻り（補充され）、また取れる */
   const win = useCallback(
@@ -99,26 +84,28 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
       },
       onBusyChange: setBusy,
       onEdgeChange: setEdge,
+      onShelfChange: setShelf,
     });
   }, [controller]);
 
-  // ロットの入れ替え・画面幅の変化・3D と 2D の切り替えでは、アームを選択中の景品の上に置き直す
+  // ロットの入れ替え・画面幅の変化・演出オフの切り替えでは、アームを選択中の景品の上に置き直す
   useEffect(() => {
     controller.reset(latest.current.selected - start);
-  }, [controller, start, end, show3D]);
+  }, [controller, start, end, animated]);
 
   const select = useCallback(
     (index: number) => {
       if (index === selected || busy) return;
       play("move");
       setSelected(index);
-      // 景品を直接選んだら、アームが自動でその上へ動く
-      if (show3D) controller.moveTo(index - start);
+      // 景品を直接選んだら、アームが自動でその上へ動く（演出オフではすぐに移る）
+      if (animated) controller.moveTo(index - start);
+      else controller.reset(index - start);
     },
-    [play, selected, busy, show3D, controller, start],
+    [play, selected, busy, animated, controller, start],
   );
 
-  /** 2D 表示の ← →：景品を1つずつ選ぶ */
+  /** 演出オフの ← →：景品を1つずつ選ぶ */
   function move(step: -1 | 1) {
     const next = selected + step;
     if (next < start || next >= end) return;
@@ -134,8 +121,8 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   }
 
   function grab() {
-    if (!show3D) {
-      // 2D 表示ではアームの演出がないので、すぐに獲得にする
+    if (!animated) {
+      // 演出オフではアームを動かさないので、すぐに獲得にする
       win(work);
       return;
     }
@@ -149,9 +136,9 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
     controller.grab();
   }
 
-  // 3D 表示のキーボード操作。← → を押している間アームが動き、Esc で演出を飛ばす
+  // キーボード操作。← → を押している間アームが動き、Esc で演出を飛ばす
   useEffect(() => {
-    if (!show3D) return;
+    if (!animated) return;
     const isTyping = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -187,7 +174,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
       window.removeEventListener("pointercancel", stop);
       window.removeEventListener("blur", stop);
     };
-  }, [show3D, controller]);
+  }, [animated, controller]);
 
   const closeCard = useCallback(() => {
     play("cancel");
@@ -215,50 +202,32 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
 
           {/* ガラスの中と、右側の SWAP */}
           <div className="flex gap-2.5 px-2.5 max-md:px-2">
-            {/* 枠線は外側の箱に付ける（測る箱の内側に 3D がぴったり収まるように） */}
             <div className="flex-1 overflow-hidden rounded-[4px] border-2 border-[#141415]">
-              <div
-                ref={glassRef}
-                className="relative h-[340px] overflow-hidden bg-[linear-gradient(180deg,#f6f3ed_0%,#f6f3ed_82%,#e6e0d5_82%)] max-md:h-[260px]"
-              >
-                {/* 2D 表示。3D の下にいつも残しておく */}
+              <div className="relative h-[340px] overflow-hidden bg-[linear-gradient(180deg,#f6f3ed_0%,#f6f3ed_82%,#e6e0d5_82%)] max-md:h-[260px]">
                 <FlatGlassBackdrop />
-                <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 sm:[--lot:4] lg:[--lot:6]">
-                  <FlatArm position={position} />
+                {/* 景品の並び。列数は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6）。
+                    台座は置かず、床に直接並べる */}
+                <div className="absolute right-3.5 bottom-6.5 left-[150px] max-md:right-2 max-md:bottom-5 max-md:left-20">
+                  <PrizeList
+                    works={works.slice(start, end)}
+                    start={start}
+                    selected={selected}
+                    collected={collected}
+                    onSelect={select}
+                    hideSelection={busy}
+                    carried={shelf.carried?.index ?? null}
+                    refill={shelf.refill}
+                  />
                 </div>
-                {use3D && layout && work && (
-                  <div
-                    className={`absolute inset-0 z-[1] transition-opacity duration-500 ${show3D ? "opacity-100" : "opacity-0"}`}
-                  >
-                    <CraneScene
-                      layout={layout}
-                      works={works}
-                      columns={lotSize}
-                      controller={controller}
-                      collected={collected}
-                      onReady={onSceneReady}
-                    />
-                  </div>
-                )}
-                {/* 景品の並び。列数（--lot）は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6）。
-                    ボタンは 3D の上に重ねる */}
-                <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 sm:[--lot:4] lg:[--lot:6]">
-                  <FlatStand />
-                  <div
-                    data-measure="shelf"
-                    className="absolute inset-x-0 bottom-6.5 z-[2] max-md:bottom-5"
-                  >
-                    <PrizeList
-                      works={works.slice(start, end)}
-                      start={start}
-                      selected={selected}
-                      collected={collected}
-                      onSelect={select}
-                      overlay={show3D}
-                      hideSelection={busy}
-                    />
-                  </div>
-                </div>
+                {/* アーム・取り出し口。景品のボタンの上に重なるが、クリックは通す */}
+                <CraneArm
+                  controller={controller}
+                  works={works.slice(start, end)}
+                  collected={collected}
+                  carried={shelf.carried}
+                  still={!animated}
+                  layoutKey={`${start}-${end}`}
+                />
               </div>
             </div>
 
@@ -273,7 +242,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
             <div className="md:hidden">
               <SwapButton disabled={lots < 2 || busy} onClick={swap} small />
             </div>
-            {show3D ? (
+            {animated ? (
               <>
                 <HoldButton
                   label="アームを左へ（押している間動く）"
@@ -380,7 +349,7 @@ function ControlButton({
 }
 
 /**
- * 押している間だけ働くボタン（3D 表示の ← →）。マウス・タッチは長押し、
+ * 押している間だけ働くボタン（← →）。マウス・タッチは長押し、
  * キーボードは Space / Enter を押している間。短く押すと隣の景品まで動く（crane-controller.ts）。
  * 端に来て押せなくなっても指を離したことを取りこぼさないよう、disabled ではなく aria-disabled にする。
  */

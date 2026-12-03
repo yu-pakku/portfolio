@@ -3,7 +3,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect } from "react";
-import { textureSrc } from "@/data/works";
 import type { Work } from "@/types/work";
 
 type PrizeCardProps = {
@@ -32,10 +31,10 @@ export function PrizeCard({ work, onClose }: PrizeCardProps) {
     >
       <div className="flex gap-3">
         <Image
-          src={textureSrc(work)}
+          src={work.image.src}
           alt=""
-          width={512}
-          height={384}
+          width={1280}
+          height={720}
           sizes="96px"
           className="aspect-[4/3] w-24 shrink-0 rounded-[2px] object-cover"
         />
