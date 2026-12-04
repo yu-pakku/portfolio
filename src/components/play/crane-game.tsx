@@ -206,8 +206,12 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
               <div className="relative h-[340px] overflow-hidden bg-[linear-gradient(180deg,#f6f3ed_0%,#f6f3ed_82%,#e6e0d5_82%)] max-md:h-[260px]">
                 <FlatGlassBackdrop />
                 {/* 景品の並び。列数は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6）。
-                    台座は置かず、床に直接並べる */}
-                <div className="absolute right-3.5 bottom-6.5 left-[150px] max-md:right-2 max-md:bottom-5 max-md:left-20">
+                    台座は置かず、床に直接並べる。
+                    右はガラスの端との間を空け、右端の景品の上でも爪を 24° まで開けるようにする。
+                    爪の届く幅は箱の幅 w に比例し、約 0.24w + 3px 要る（端から 5px の余白込み）。
+                    640px 未満は箱がガラスの幅に比例して大きくなるので、余白も割合（8% − 6px）で取る。
+                    左は取り出し口までの間が十分に空いているので変えない */}
+                <div className="absolute right-7 bottom-6.5 left-[150px] max-md:right-8 max-md:bottom-5 max-md:left-20 max-sm:right-[calc(8%-6px)]">
                   <PrizeList
                     works={works.slice(start, end)}
                     start={start}
