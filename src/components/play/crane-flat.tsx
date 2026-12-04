@@ -66,6 +66,7 @@ type Geometry = {
   liftY: number;
   /** 取り出し口の中心と、落とし口の幅 */
   chute: { x: number; inner: number };
+  glassWidth: number;
   glassHeight: number;
   /** チェーンのいちばん長いとき */
   chainMax: number;
@@ -120,6 +121,7 @@ function measure(
       x: chuteRect.left + chuteRect.width / 2 - origin.left,
       inner: Math.max(24, chuteRect.width - 16),
     },
+    glassWidth: origin.width,
     glassHeight: origin.height,
     chainMax: gripY - pivotY + LINK.height,
   };
@@ -132,6 +134,82 @@ function headY(geometry: Geometry, drop: number): number {
 }
 
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
+
+/** 爪の形（付け根からの位置。右の爪。左の爪は左右を反対にする） */
+const CLAW_POINTS = [
+  { x: 46, y: 30 },
+  { x: 38, y: 54 },
+] as const;
+
+/** 爪の先をガラスの端からこれだけ内側に収める（線の太さを含む） */
+const EDGE_MARGIN = 5;
+
+/** (x, y) を時計回りに radians だけ回す（CSS の rotate と同じ向き） */
+const rotate = (x: number, y: number, radians: number) => ({
+  x: x * Math.cos(radians) - y * Math.sin(radians),
+  y: x * Math.sin(radians) + y * Math.cos(radians),
+});
+
+/**
+ * 爪のいちばん外側の横の位置（ガラスの左端が 0）。振り子の揺れも含めて計算する。
+ * @param x 台車の横の位置
+ * @param length チェーンの長さ（支点からつり具の上端まで）
+ * @param swing 振り子の角度（ラジアン）
+ * @param angle 爪の開き（度）
+ */
+function clawExtent(
+  g: Geometry,
+  x: number,
+  length: number,
+  swing: number,
+  angle: number,
+) {
+  let left = Infinity;
+  let right = -Infinity;
+  for (const side of [-1, 1] as const) {
+    // 右の爪は反時計回り（-angle）、左の爪は時計回り（+angle）に回すと開く
+    const clawTurn = (-side * angle * Math.PI) / 180;
+    for (const point of CLAW_POINTS) {
+      const local = rotate(side * point.x * g.k, point.y * g.k, clawTurn);
+      const inHead = {
+        x: side * HEAD.pivot.x * g.k + local.x,
+        y: length + HEAD.pivot.y * g.k + local.y,
+      };
+      const placed = rotate(inHead.x, inHead.y, swing);
+      left = Math.min(left, x + placed.x);
+      right = Math.max(right, x + placed.x);
+    }
+  }
+  return { left, right };
+}
+
+/** 爪がガラスの内側に収まるか */
+function clawFits(g: Geometry, x: number, length: number, swing: number, angle: number) {
+  const { left, right } = clawExtent(g, x, length, swing, angle);
+  return left >= EDGE_MARGIN && right <= g.glassWidth - EDGE_MARGIN;
+}
+
+/**
+ * 爪がガラスの端からはみ出さないようにする（スマホの取り出し口の上・端の景品の上で大きく揺れたとき）。
+ * まず爪の開き幅を小さくし（待機の角度まで）、それでも収まらなければ揺れの角度を端の手前で止める。
+ * 収まっているときは何も変えない。
+ */
+function fitClaw(g: Geometry, x: number, length: number, swing: number, angle: number) {
+  if (clawFits(g, x, length, swing, angle)) return { angle, swing };
+  let fitted = angle;
+  while (fitted > CLAW_ANGLE.idle && !clawFits(g, x, length, swing, fitted)) fitted -= 1;
+  fitted = Math.max(fitted, CLAW_ANGLE.idle);
+  if (clawFits(g, x, length, swing, fitted)) return { angle: fitted, swing };
+  // 揺れを小さくして、収まるいちばん大きな角度を探す（二分探索）
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 12; i++) {
+    const middle = (low + high) / 2;
+    if (clawFits(g, x, length, swing * middle, fitted)) low = middle;
+    else high = middle;
+  }
+  return { angle: fitted, swing: swing * low };
+}
 
 /** ガラスの中のアームのレール。飾りなので読み上げない */
 export function FlatGlassBackdrop() {
@@ -204,8 +282,11 @@ export function CraneArm({
         swing.reset();
       }
       if (!still) {
-        // 景品を持ち上げた瞬間に、少し揺れを足す（箱の重みで振れる）
-        if (state.phase === "lift" && lastPhase !== "lift") swing.kick(1, 0.8);
+        // 景品を持ち上げた瞬間に、少し揺れを足す（箱の重みで振れる）。
+        // 箱がガラスの中央の側へ振れる向きにする（端の箱が取り出し口やガラスの端にかからないように）
+        if (state.phase === "lift" && lastPhase !== "lift") {
+          swing.kick(x < g.glassWidth / 2 ? -1 : 1, 0.8);
+        }
         const settle = state.phase === "drop" || state.phase === "close";
         const reach =
           length + HEAD.gripOffset * g.k + (state.held === null ? 0 : g.box.height / 2);
@@ -213,7 +294,16 @@ export function CraneArm({
       }
       lastPhase = state.phase;
 
-      const angle = lerp(CLAW_ANGLE.idle, CLAW_ANGLE.open, state.claw) * (1 - state.grip);
+      const fitted = fitClaw(
+        g,
+        x,
+        length,
+        swing.angle,
+        lerp(CLAW_ANGLE.idle, CLAW_ANGLE.open, state.claw) * (1 - state.grip),
+      );
+      // 端の手前で止めた揺れは、振り子の側にも反映する（そこで折り返す）
+      if (fitted.swing !== swing.angle) swing.limit(fitted.swing);
+      const angle = fitted.angle;
       carriageRef.current!.style.transform = `translate3d(${x}px,0,0)`;
       pendulumRef.current!.style.transform = `rotate(${swing.angle}rad)`;
       chainRef.current!.style.transform = `translate3d(0,${length - g.chainMax}px,0)`;
@@ -343,7 +433,7 @@ export function CraneArm({
       {/* 取り出し口（アクリルの囲いと、落とし口） */}
       <div
         ref={chuteRef}
-        className="absolute bottom-0 left-3.5 h-29 w-28 rounded-t-[3px] border-2 border-b-0 border-[#141415] bg-white/40 max-md:left-2 max-md:h-20 max-md:w-16"
+        className="absolute bottom-0 left-3.5 h-29 w-28 rounded-t-[3px] border-2 border-b-0 border-[#141415] bg-white/40 max-md:left-2 max-md:h-16 max-md:w-16"
       >
         <div className="absolute inset-x-2 bottom-0 h-5.5 border-2 border-b-0 border-[#141415] bg-[#3d3933] max-md:inset-x-1.5 max-md:h-4" />
       </div>
@@ -489,7 +579,7 @@ function Claw({
         strokeLinejoin="round"
       >
         <path
-          d={`M0 0 L${46 * sign} 30 L${38 * sign} 54`}
+          d={`M0 0 ${CLAW_POINTS.map((point) => `L${point.x * sign} ${point.y}`).join(" ")}`}
           vectorEffect="non-scaling-stroke"
         />
       </svg>

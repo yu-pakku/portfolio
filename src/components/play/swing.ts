@@ -67,6 +67,15 @@ export class Swing {
     }
   }
 
+  /**
+   * 揺れの角度を limit までに抑える（爪がガラスの端に当たるとき）。
+   * 外へ向かう勢いはそこで止め、折り返して戻る
+   */
+  limit(limit: number) {
+    this.angle = limit;
+    if (Math.sign(this.velocity) === Math.sign(limit)) this.velocity = 0;
+  }
+
   /** 揺れが収まったか（収まったらフレームを回すのをやめる） */
   get atRest(): boolean {
     return Math.abs(this.angle) < REST.angle && Math.abs(this.velocity) < REST.velocity;
