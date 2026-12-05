@@ -64,8 +64,12 @@ type Geometry = {
   idleY: number;
   gripY: number;
   liftY: number;
-  /** 取り出し口の中心と、落とし口の幅 */
-  chute: { x: number; inner: number };
+  /**
+   * 取り出し口の中心・落とし口の幅と、景品を放すときにアームが止まる横の位置。
+   * 取り出し口はガラスの左端に寄っているので、中心の真上で爪を開くと爪の先がガラスの
+   * 端にかかる（スマホ）。止まる位置だけを、爪を開ききれるところまで右にずらす
+   */
+  chute: { x: number; inner: number; release: number };
   glassWidth: number;
   glassHeight: number;
   /** チェーンのいちばん長いとき */
@@ -108,7 +112,7 @@ function measure(
     box.top - 14 - box.height - HEAD.gripOffset * k,
   );
   const idleY = Math.min(gripY, liftY + (gripY - liftY) * 0.3);
-  return {
+  const geometry: Geometry = {
     x0,
     pitch,
     pivotY,
@@ -120,11 +124,16 @@ function measure(
     chute: {
       x: chuteRect.left + chuteRect.width / 2 - origin.left,
       inner: Math.max(24, chuteRect.width - 16),
+      release: 0,
     },
     glassWidth: origin.width,
     glassHeight: origin.height,
     chainMax: gripY - pivotY + LINK.height,
   };
+  // 揺れていないときに爪を開ききっても、左の爪の先がガラスの端から EDGE_MARGIN 内側に収まる位置
+  const openLeft = clawExtent(geometry, 0, 0, 0, CLAW_ANGLE.open).left;
+  geometry.chute.release = Math.max(geometry.chute.x, EDGE_MARGIN - openLeft);
+  return geometry;
 }
 
 /** つり具の上端の高さ（drop：0 が待機、1 がつかむ高さ、-1 が持ち上げた高さ） */
@@ -355,7 +364,7 @@ export function CraneArm({
       chainRef.current!.style.height = `${next.chainMax}px`;
       controller.setGeometry(
         glass.querySelectorAll("[data-prize]").length,
-        (next.chute.x - next.x0) / next.pitch,
+        (next.chute.release - next.x0) / next.pitch,
       );
       // 大きさが変わって位置が飛んだ分で、揺れが起きないようにする
       swing.reset();
