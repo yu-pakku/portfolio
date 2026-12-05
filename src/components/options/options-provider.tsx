@@ -80,7 +80,7 @@ export function useOptions(): OptionsContextValue {
   return value;
 }
 
-/** 動きを止めるべきか（OS の設定 または サイト内の演出オフ）。3D の筐体などで使う */
+/** 動きを止めるべきか（OS の設定 または サイト内の演出オフ）。UFOキャッチャーのアームなどで使う */
 export function useReducedEffects(): boolean {
   return useOptions().reducedEffects;
 }

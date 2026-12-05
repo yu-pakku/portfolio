@@ -1,17 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import type { ReactNode } from "react";
-import {
-  FlatArm,
-  FlatGlassBackdrop,
-  FlatGlassReflection,
-  FlatStand,
-} from "@/components/play/crane-flat";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { CraneController, type ShelfState } from "@/components/play/crane-controller";
+import { CraneArm, FlatGlassBackdrop } from "@/components/play/crane-flat";
 import { PrizeCard } from "@/components/play/prize-card";
 import { PrizeInfo } from "@/components/play/prize-info";
 import { PrizeList } from "@/components/play/prize-list";
-import { useSound } from "@/components/options/options-provider";
+import { useReducedEffects, useSound } from "@/components/options/options-provider";
 import { lotCount, lotOf, lotRange, useLotSize } from "@/lib/lots";
 import { addCollected } from "@/lib/save-data";
 import { useCollected } from "@/lib/use-collected";
@@ -19,19 +15,30 @@ import type { Work } from "@/types/work";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** 筐体の黒いパネル（側面が暗く、中央が明るい横方向の陰影） */
-const CABINET_BAND =
-  "bg-[linear-gradient(90deg,#0b0b0c_0%,#222225_6%,#18181a_50%,#232326_94%,#0a0a0b_100%)]";
-
 /**
  * UFOキャッチャー（/play）。
- * 作品を選んで GRAB を押すと、必ず獲得できる（物理演算は使わない）。
- * 選択・操作はすべて DOM のボタンで行い、作品情報は選んだ時点で下に出す。
+ * ← → を押している間アームが横に動き、GRAB で下ろして景品を取る。アームはチェーンで吊られ、
+ * 動き出し・止まるとき・持ち上げるときに揺れる（見た目だけ）。
+ * 下降中にいちばん近い景品へ吸い寄せるので、必ず取れる（物理演算は使わない）。
+ * 景品を直接選ぶと、アームが自動でその上へ動く。演出中は GRAB か Esc で獲得まで飛ばせる。
+ * 演出オフ・「視差効果を減らす」では、← → で景品を1つずつ選び、GRAB ですぐに獲得する
+ * （アームは選んだ景品の上にすぐ移り、揺れない）。
+ * 操作はすべて DOM のボタンで行い、作品情報は選んだ時点で下に出す。
  */
 export function CraneGame({ works }: { works: readonly Work[] }) {
   const play = useSound();
   const collected = useCollected();
   const lotSize = useLotSize();
+  /** アームを動かして取るか。演出オフ・「視差効果を減らす」では動かさない */
+  const animated = !useReducedEffects();
+  /** アームの動き */
+  const [controller] = useState(() => new CraneController());
+  /** アームの演出中か */
+  const [busy, setBusy] = useState(false);
+  /** アームが左右の端にいるか */
+  const [edge, setEdge] = useState({ atMin: true, atMax: false });
+  /** 運ばれて台から消えている箱・補充されている箱 */
+  const [shelf, setShelf] = useState<ShelfState>({ carried: null, refill: null });
 
   /** 選択中の作品（全体の番号）。ロットはここから決まる */
   const [selected, setSelected] = useState(0);
@@ -44,18 +51,61 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   const lots = lotCount(total, lotSize);
   const lot = lotOf(selected, lotSize);
   const { start, end } = lotRange(lot, lotSize, total);
-  const position = selected - start;
   const work = works[selected];
+
+  /** 獲得。選んだ景品は必ず取れる。取った景品は台に戻り（補充され）、また取れる */
+  const win = useCallback(
+    (prize: Work) => {
+      addCollected(prize.slug);
+      setWon(prize);
+      play("get");
+      setAnnouncement(`${prize.title} を獲得しました。図鑑に登録しました`);
+    },
+    [play],
+  );
+
+  // アームからの知らせ。ロット内の番号を、全体の番号に直して使う
+  const latest = useRef({ start, selected, works, play, win });
+  useEffect(() => {
+    latest.current = { start, selected, works, play, win };
+  });
+  useEffect(() => {
+    controller.setEvents({
+      onSelect: (index) => {
+        const { start, selected, play } = latest.current;
+        if (start + index === selected) return;
+        play("move");
+        setSelected(start + index);
+      },
+      onWin: (index) => {
+        const { start, works, win } = latest.current;
+        const prize = works[start + index];
+        if (prize) win(prize);
+      },
+      onBusyChange: setBusy,
+      onEdgeChange: setEdge,
+      onShelfChange: setShelf,
+    });
+  }, [controller]);
+
+  // ロットの入れ替え・画面幅の変化・演出オフの切り替えでは、アームを選択中の景品の上に置き直す
+  useEffect(() => {
+    controller.reset(latest.current.selected - start);
+  }, [controller, start, end, animated]);
 
   const select = useCallback(
     (index: number) => {
-      if (index === selected) return;
+      if (index === selected || busy) return;
       play("move");
       setSelected(index);
+      // 景品を直接選んだら、アームが自動でその上へ動く（演出オフではすぐに移る）
+      if (animated) controller.moveTo(index - start);
+      else controller.reset(index - start);
     },
-    [play, selected],
+    [play, selected, busy, animated, controller, start],
   );
 
+  /** 演出オフの ← →：景品を1つずつ選ぶ */
   function move(step: -1 | 1) {
     const next = selected + step;
     if (next < start || next >= end) return;
@@ -63,6 +113,7 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   }
 
   function swap() {
+    if (busy) return;
     const nextLot = (lot + 1) % lots;
     play("toggle");
     setSelected(lotRange(nextLot, lotSize, total).start);
@@ -70,13 +121,60 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   }
 
   function grab() {
-    // 選んだ景品は必ず取れる。取った景品は台に戻り（補充され）、また取れる。
-    // 2D 表示ではアームの演出がないので、すぐに獲得にする（3D の演出は次の PR）
-    addCollected(work.slug);
-    setWon(work);
-    play("get");
-    setAnnouncement(`${work.title} を獲得しました。図鑑に登録しました`);
+    if (!animated) {
+      // 演出オフではアームを動かさないので、すぐに獲得にする
+      win(work);
+      return;
+    }
+    if (busy) {
+      controller.skip();
+      return;
+    }
+    play("grab");
+    setWon(null);
+    setAnnouncement(`アームを下ろしています。GRAB か Esc で獲得まで飛ばせます`);
+    controller.grab();
   }
+
+  // キーボード操作。← → を押している間アームが動き、Esc で演出を飛ばす
+  useEffect(() => {
+    if (!animated) return;
+    const isTyping = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+    const onKeyDown = (event: KeyboardEvent) => {
+      // 景品のボタンの ← → は、景品を1つずつ選ぶ操作（prize-list.tsx）が先に受け取る
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey)
+        return;
+      if (isTyping(event.target)) return;
+      if (event.key === "Escape" && controller.busy) {
+        controller.skip();
+        return;
+      }
+      const direction =
+        event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (direction === 0) return;
+      event.preventDefault();
+      if (!event.repeat) controller.press(direction);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") controller.release();
+    };
+    // ボタンの外で指を離した・別のタブに移ったときも、アームを止める
+    const stop = () => controller.release();
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("blur", stop);
+    };
+  }, [animated, controller]);
 
   const closeCard = useCallback(() => {
     play("cancel");
@@ -93,105 +191,113 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
         aria-label="UFOキャッチャーの筐体"
         className="relative flex justify-center px-4 sm:px-12"
       >
-        {/* 床に落ちる影 */}
-        <div
-          aria-hidden
-          className="absolute -bottom-4.5 left-1/2 h-[70px] w-[min(1000px,100%)] -translate-x-1/2 rounded-[50%] bg-[radial-gradient(ellipse_at_center,rgba(30,25,20,0.45)_0%,rgba(30,25,20,0)_70%)]"
-        />
-
-        <div className="relative flex w-full max-w-[980px] flex-col drop-shadow-[0_30px_34px_rgba(30,25,20,0.35)]">
+        {/* 筐体。墨色の 2px の輪郭線と、下方向の小さな影（トゥーン調） */}
+        <div className="relative flex w-full max-w-[980px] flex-col rounded-[14px] border-2 border-[#141415] bg-[#1f1f22] shadow-[0_6px_0_#cfcac1]">
           {/* 上部の帯 */}
-          <div
-            className={`${CABINET_BAND} flex h-13.5 items-center justify-between gap-3 rounded-t-[14px] rounded-b-[2px] px-7 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] max-md:h-11 max-md:px-4`}
-          >
-            <CabinetLabel>
-              YUMA<span className="max-sm:hidden"> / PRIZE UNIT — W</span>
-            </CabinetLabel>
-            <span
-              aria-hidden
-              className="h-0.5 w-30 rounded-[1px] bg-white shadow-[0_0_10px_#ffffff,0_0_16px_rgba(255,214,150,0.9)] max-sm:w-16"
-            />
+          <div className="flex h-11 items-center justify-end px-6 max-md:h-10 max-md:px-4">
             <CabinetLabel>
               LOT {pad(lot + 1)} / {pad(lots)}
             </CabinetLabel>
           </div>
 
-          {/* ガラスの中と、右側の STOCK パネル */}
-          <div className="flex gap-3 bg-[linear-gradient(90deg,#0b0b0c_0%,#1d1d20_2%,#161618_50%,#1e1e21_98%,#0a0a0b_100%)] px-3 pt-2.5">
-            <div className="relative h-[340px] flex-1 overflow-hidden rounded-[2px] bg-[linear-gradient(180deg,#f6f3ee_0%,#e8e3db_45%,#d7d1c7_78%,#c8c1b5_100%)] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06),inset_0_20px_40px_rgba(255,255,255,0.6)] max-md:h-[260px]">
-              <FlatGlassBackdrop />
-              {/* 景品台。列数（--lot）は lots.ts の LOT_SIZE と合わせる */}
-              <div className="absolute inset-y-0 right-3.5 left-[150px] [--lot:3] max-md:right-2 max-md:left-16 md:[--lot:6]">
-                <FlatStand />
-                <FlatArm position={position} />
-                <div className="absolute inset-x-0 bottom-5.5 max-md:bottom-4">
+          {/* ガラスの中と、右側の SWAP */}
+          <div className="flex gap-2.5 px-2.5 max-md:px-2">
+            <div className="flex-1 overflow-hidden rounded-[4px] border-2 border-[#141415]">
+              <div className="relative h-[340px] overflow-hidden bg-[linear-gradient(180deg,#f6f3ed_0%,#f6f3ed_82%,#e6e0d5_82%)] max-md:h-[260px]">
+                <FlatGlassBackdrop />
+                {/* 景品の並び。列数は lots.ts の LOT_SIZE と合わせる（3 / sm:4 / lg:6）。
+                    台座は置かず、床に直接並べる。
+                    右はガラスの端との間を空け、右端の景品の上でも爪を 24° まで開けるようにする。
+                    爪の届く幅は箱の幅 w に比例し、約 0.24w + 3px 要る（端から 5px の余白込み）。
+                    640px 未満は箱がガラスの幅に比例して大きくなるので、余白も割合（8% − 6px）で取る。
+                    左は取り出し口までの間が十分に空いているので変えない */}
+                <div className="absolute right-7 bottom-6.5 left-[150px] max-md:right-8 max-md:bottom-5 max-md:left-20 max-sm:right-[calc(8%-6px)]">
                   <PrizeList
                     works={works.slice(start, end)}
                     start={start}
                     selected={selected}
                     collected={collected}
                     onSelect={select}
+                    hideSelection={busy}
+                    carried={shelf.carried?.index ?? null}
+                    refill={shelf.refill}
                   />
                 </div>
+                {/* アーム・取り出し口。景品のボタンの上に重なるが、クリックは通す */}
+                <CraneArm
+                  controller={controller}
+                  works={works.slice(start, end)}
+                  collected={collected}
+                  carried={shelf.carried}
+                  still={!animated}
+                  layoutKey={`${start}-${end}`}
+                />
               </div>
-              <FlatGlassReflection />
             </div>
 
-            <div className="flex w-[92px] flex-col items-center justify-center gap-3.5 rounded-[2px] bg-[linear-gradient(180deg,#1f1f22,#141416)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] max-md:hidden">
-              <CabinetLabel vertical>STOCK</CabinetLabel>
-              <StockGauge lot={lot} lots={lots} />
-              <SwapButton disabled={lots < 2} onClick={swap} />
+            <div className="flex w-21 flex-col items-center justify-center gap-2.5 max-md:hidden">
+              <SwapButton disabled={lots < 2 || busy} onClick={swap} />
               <CabinetLabel>SWAP</CabinetLabel>
             </div>
           </div>
 
           {/* 操作盤 */}
-          <div className="relative flex h-21 items-center justify-between gap-3 bg-[linear-gradient(180deg,#2a2a2c_0%,#1b1b1d_100%)] px-9 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] max-md:h-19 max-md:px-3.5">
-            {/* ヘアライン仕上げの金属板 */}
-            <div
-              aria-hidden
-              className="absolute inset-x-4 inset-y-2.5 rounded-[3px] bg-[repeating-linear-gradient(90deg,rgba(255,255,255,0.025)_0px,rgba(255,255,255,0.025)_1px,transparent_1px,transparent_3px),linear-gradient(180deg,#8b8a86,#5c5b58)] opacity-45 max-md:inset-x-2"
-            />
-            <div
-              aria-hidden
-              className="relative flex h-9.5 w-35 items-center justify-center rounded-[2px] bg-[#050505] shadow-[inset_0_4px_10px_rgba(0,0,0,1),0_1px_0_rgba(255,255,255,0.08)] max-md:w-16"
+          <div className="relative flex h-23 items-center justify-end gap-4 px-8 max-md:h-20 max-md:gap-2.5 max-md:px-3.5">
+            <div className="md:hidden">
+              <SwapButton disabled={lots < 2 || busy} onClick={swap} small />
+            </div>
+            {animated ? (
+              <>
+                <HoldButton
+                  label="アームを左へ（押している間動く）"
+                  disabled={busy || edge.atMin}
+                  onPress={() => controller.press(-1)}
+                  onRelease={() => controller.release()}
+                >
+                  ←
+                </HoldButton>
+                <HoldButton
+                  label="アームを右へ（押している間動く）"
+                  disabled={busy || edge.atMax}
+                  onPress={() => controller.press(1)}
+                  onRelease={() => controller.release()}
+                >
+                  →
+                </HoldButton>
+              </>
+            ) : (
+              <>
+                <ControlButton
+                  label="左の景品へ"
+                  disabled={selected <= start}
+                  onClick={() => move(-1)}
+                >
+                  ←
+                </ControlButton>
+                <ControlButton
+                  label="右の景品へ"
+                  disabled={selected >= end - 1}
+                  onClick={() => move(1)}
+                >
+                  →
+                </ControlButton>
+              </>
+            )}
+            <button
+              type="button"
+              aria-label={
+                busy
+                  ? "GRAB（演出を飛ばして、すぐに獲得する）"
+                  : `GRAB（${work.title} を取る）`
+              }
+              onClick={grab}
+              className={`${TOON_BUTTON} size-16.5 bg-[linear-gradient(180deg,#f3d6a8_0%,#f3d6a8_55%,#d8b27a_55%)] font-sans text-xs font-bold tracking-[0.1em] max-md:size-14 max-md:text-[11px]`}
             >
-              <span className="font-mono text-[9px] tracking-[0.3em] text-[#d8d4cc]">
-                PRIZE
-              </span>
-            </div>
-
-            <div className="relative flex items-center gap-4 max-md:gap-2.5">
-              <div className="md:hidden">
-                <SwapButton disabled={lots < 2} onClick={swap} small />
-              </div>
-              <ControlButton
-                label="左の景品へ"
-                disabled={selected <= start}
-                onClick={() => move(-1)}
-              >
-                ←
-              </ControlButton>
-              <ControlButton
-                label="右の景品へ"
-                disabled={selected >= end - 1}
-                onClick={() => move(1)}
-              >
-                →
-              </ControlButton>
-              <button
-                type="button"
-                aria-label={`GRAB（${work.title} を取る）`}
-                onClick={grab}
-                className="focus-visible:outline-accent size-16 shrink-0 cursor-pointer rounded-full bg-[radial-gradient(circle_at_40%_32%,#fff6e6_0%,#f3d6a8_38%,#b98f55_100%)] font-sans text-[11px] font-semibold tracking-[0.12em] text-[#2a1d0b] shadow-[0_0_0_4px_#c8c5be,0_0_0_5px_#3a3a3c,0_0_22px_rgba(245,220,180,0.45),0_8px_12px_rgba(0,0,0,0.6)] outline-offset-[7px] focus-visible:outline-2 active:translate-y-px max-md:size-14"
-              >
-                GRAB
-              </button>
-            </div>
+              GRAB
+            </button>
 
             {won && <PrizeCard key={won.slug} work={won} onClose={closeCard} />}
           </div>
-          <div className={`${CABINET_BAND} h-6.5 rounded-t-[2px] rounded-b-[10px]`} />
         </div>
       </section>
 
@@ -204,39 +310,23 @@ export function CraneGame({ works }: { works: readonly Work[] }) {
   );
 }
 
-function CabinetLabel({
-  children,
-  vertical,
-}: {
-  children: ReactNode;
-  vertical?: boolean;
-}) {
+function CabinetLabel({ children }: { children: ReactNode }) {
   return (
-    <span
-      className={`font-mono text-[10px] tracking-[0.32em] whitespace-nowrap text-[#a8a59e] max-md:text-[9px] max-md:tracking-[0.24em] ${vertical ? "[writing-mode:vertical-rl]" : ""}`}
-    >
+    <span className="font-mono text-[10px] tracking-[0.3em] whitespace-nowrap text-[#b5b1a8] max-md:text-[9px] max-md:tracking-[0.24em]">
       {children}
     </span>
   );
 }
 
-/** 残りのロットを示す目盛り。今のロットだけ明るくする */
-function StockGauge({ lot, lots }: { lot: number; lots: number }) {
-  return (
-    <div aria-hidden className="flex flex-col gap-1">
-      {Array.from({ length: Math.max(lots, 3) }, (_, index) => (
-        <span
-          key={index}
-          className={`h-1.5 w-10 ${index === lot ? "bg-[#d8d4cc]" : index < lots ? "bg-[#5a5a5e]" : "bg-[#2e2e31]"}`}
-        />
-      ))}
-    </div>
-  );
-}
+/**
+ * 筐体の丸いボタン（トゥーン調）。墨色の 2px の輪郭線、上下 2 色の塗り分け、下方向の小さな影。
+ * 押すと影の分だけ沈む。
+ */
+const TOON_BUTTON =
+  "grid shrink-0 cursor-pointer place-items-center rounded-full border-2 border-[#141415] text-[#141415] shadow-[0_3px_0_#141415] outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#f3d6a8] active:translate-y-[3px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-40 disabled:active:translate-y-0 disabled:active:shadow-[0_3px_0_#141415]";
 
-/** 筐体の丸い金属ボタン（← → SWAP） */
-const METAL_BUTTON =
-  "grid shrink-0 cursor-pointer place-items-center rounded-full bg-[radial-gradient(circle_at_40%_32%,#ffffff,#e4e1da_60%,#bcb9b2)] text-[#3a3833] shadow-[0_0_0_2px_#3a3a3d,0_0_0_3px_#0a0a0b,0_6px_10px_rgba(0,0,0,0.5)] outline-offset-[6px] focus-visible:outline-2 focus-visible:outline-[#f3f1ec] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40";
+/** ← → SWAP の白いボタンの塗り（上が白、下が少し暗い） */
+const LIGHT_FILL = "bg-[linear-gradient(180deg,#ffffff_0%,#ffffff_55%,#e1ddd5_55%)]";
 
 function ControlButton({
   label,
@@ -255,7 +345,57 @@ function ControlButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className={`${METAL_BUTTON} size-11.5 text-sm max-md:size-11`}
+      className={`${TOON_BUTTON} ${LIGHT_FILL} size-12 text-[15px] font-semibold max-md:size-11`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * 押している間だけ働くボタン（← →）。マウス・タッチは長押し、
+ * キーボードは Space / Enter を押している間。短く押すと隣の景品まで動く（crane-controller.ts）。
+ * 端に来て押せなくなっても指を離したことを取りこぼさないよう、disabled ではなく aria-disabled にする。
+ */
+function HoldButton({
+  label,
+  disabled,
+  onPress,
+  onRelease,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+  onRelease: () => void;
+  children: ReactNode;
+}) {
+  const isActivationKey = (event: ReactKeyboardEvent) =>
+    event.key === " " || event.key === "Enter";
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-disabled={disabled}
+      onPointerDown={(event) => {
+        if (disabled || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onPress();
+      }}
+      onPointerUp={onRelease}
+      onPointerCancel={onRelease}
+      onLostPointerCapture={onRelease}
+      onKeyDown={(event) => {
+        if (!isActivationKey(event)) return;
+        event.preventDefault();
+        if (!disabled && !event.repeat) onPress();
+      }}
+      onKeyUp={(event) => {
+        if (isActivationKey(event)) onRelease();
+      }}
+      // 長押しでメニューや文字の選択が出ないようにする
+      onContextMenu={(event) => event.preventDefault()}
+      className={`${TOON_BUTTON} ${LIGHT_FILL} size-12 touch-none text-[15px] font-semibold select-none [-webkit-touch-callout:none] aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:active:translate-y-0 aria-disabled:active:shadow-[0_3px_0_#141415] max-md:size-11`}
     >
       {children}
     </button>
@@ -277,7 +417,7 @@ function SwapButton({
       aria-label="SWAP（景品を次のロットに入れ替える）"
       disabled={disabled}
       onClick={onClick}
-      className={`${METAL_BUTTON} ${small ? "size-11" : "size-13"}`}
+      className={`${TOON_BUTTON} ${LIGHT_FILL} ${small ? "size-11" : "size-12.5"}`}
     >
       <svg
         width="18"
@@ -285,7 +425,7 @@ function SwapButton({
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden

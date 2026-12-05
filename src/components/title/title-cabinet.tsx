@@ -6,7 +6,7 @@ const prizeTilts = ["-2deg", "1deg", "-1deg", "2deg", "-2deg", "1deg"] as const;
 
 /**
  * タイトル画面に置く UFOキャッチャー筐体の静止イラスト（装飾）。
- * 本物の 3D 筐体は /play で描画する。ここは CSS だけで軽く描く。
+ * 遊べる筐体は /play にある。ここは CSS だけで軽く描く。
  */
 export function TitleCabinet() {
   return (

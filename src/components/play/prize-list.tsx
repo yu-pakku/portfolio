@@ -3,11 +3,8 @@
 import Image from "next/image";
 import { useRef } from "react";
 import type { KeyboardEvent } from "react";
-import { prizeLabel, textureSrc } from "@/data/works";
+import { prizeLabel } from "@/data/works";
 import type { Work } from "@/types/work";
-
-/** 箱を少しずつ傾けて、手で並べたように見せる */
-const TILTS = ["-2deg", "1deg", "-1deg", "2deg", "-2deg", "1deg"];
 
 type PrizeListProps = {
   /** 今のロットに並ぶ作品 */
@@ -18,11 +15,18 @@ type PrizeListProps = {
   selected: number;
   collected: readonly string[];
   onSelect: (index: number) => void;
+  /** アームの演出中は選択の枠を消す（つかまれた箱は台を離れるので、空いた場所に枠が残らないように） */
+  hideSelection?: boolean;
+  /** アームが運んでいて、台から消えている箱（ロット内の番号） */
+  carried?: number | null;
+  /** 台に補充されている箱（ロット内の番号）。奥から現れる動きを見せる */
+  refill?: number | null;
 };
 
 /**
  * 景品台に並ぶ作品の箱。選択は常にこの DOM のボタンで行う（キーボード・スクリーンリーダー対応）。
  * ← → で選択を動かし、Tab では選択中の1個にだけ止まる。
+ * アームはボタンの位置を測って動く（crane-flat.tsx の data-prize）。
  */
 export function PrizeList({
   works,
@@ -30,6 +34,9 @@ export function PrizeList({
   selected,
   collected,
   onSelect,
+  hideSelection = false,
+  carried = null,
+  refill = null,
 }: PrizeListProps) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -47,67 +54,104 @@ export function PrizeList({
   return (
     <ul
       aria-label="景品"
-      className="grid grid-cols-3 items-end gap-3 md:grid-cols-6 md:gap-3.5"
+      className="grid grid-cols-3 items-end gap-3 sm:grid-cols-4 md:gap-3.5 lg:grid-cols-6"
     >
       {works.map((work, position) => {
         const index = start + position;
         const isSelected = index === selected;
         const isCollected = collected.includes(work.slug);
         return (
-          <li key={work.slug} className="flex justify-center">
+          // 右に箱の側面が見える分だけ空ける
+          <li key={work.slug} className="flex justify-center pr-2">
+            {/* 大きさは使える幅（列の幅）から決まる。広い画面でも 120px まで。
+                ボタン自体は動かさない（アームが位置を測るため）。動かすのは中の箱の見た目だけ */}
             <button
               ref={(element) => {
                 buttons.current[position] = element;
               }}
               type="button"
+              data-prize={work.slug}
               aria-pressed={isSelected}
               aria-label={`${work.title}${isCollected ? "（獲得済み）" : ""}`}
               tabIndex={isSelected ? 0 : -1}
               onClick={() => onSelect(index)}
               onKeyDown={(event) => moveFocus(event, position)}
-              style={{ rotate: TILTS[position % TILTS.length] }}
-              className="focus-visible:outline-foreground aria-pressed:ring-foreground w-full max-w-26 cursor-pointer rounded-[1px] bg-[linear-gradient(90deg,#e7e5e0,#ffffff_40%,#efeee9)] px-1.5 pt-1.5 pb-2 text-left shadow-[5px_12px_16px_rgba(60,50,40,0.28),inset_0_1px_0_#ffffff] outline-offset-4 focus-visible:outline-1 aria-pressed:ring-2"
+              className={`focus-visible:outline-foreground relative block w-full max-w-30 cursor-pointer rounded-[2px] text-left outline-offset-[7px] focus-visible:outline-1 ${
+                // 選択中はシャンパンゴールドの縁取り（外側に墨色の細い線）
+                hideSelection
+                  ? ""
+                  : "aria-pressed:shadow-[0_0_0_3px_#f3d6a8,0_0_0_5px_#141415]"
+              }`}
             >
-              <span className="relative block overflow-hidden">
-                <Image
-                  src={textureSrc(work)}
-                  alt=""
-                  width={512}
-                  height={384}
-                  sizes="104px"
-                  className="block aspect-[4/3] w-full object-cover"
-                />
-                {/* 箱の窓のフィルムに映る光 */}
-                <span className="absolute inset-0 bg-[linear-gradient(125deg,rgba(255,255,255,0.35)_0%,rgba(255,255,255,0)_40%)]" />
-              </span>
-              <span className="mt-1.5 flex items-center justify-between gap-1">
-                <span className="text-foreground truncate font-sans text-[8px] tracking-[0.1em]">
-                  {prizeLabel(work)}
-                </span>
-                {/* 獲得済みの印。白い箱を崩さないよう、刻印のような小さな線だけにする */}
-                {isCollected && (
-                  <svg
-                    aria-hidden
-                    width="8"
-                    height="8"
-                    viewBox="0 0 8 8"
-                    className="text-muted shrink-0"
-                  >
-                    <path
-                      d="M1.2 4.2 3.2 6.1 6.8 1.9"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                )}
-              </span>
+              <PrizeBox
+                work={work}
+                isCollected={isCollected}
+                className={
+                  position === carried
+                    ? "invisible"
+                    : position === refill
+                      ? "effects-on:animate-prize-refill"
+                      : ""
+                }
+              />
             </button>
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * 景品の箱の見た目。白い化粧箱（2px の墨色の輪郭線）と陰になった右側面、
+ * 作品画面の窓、小さな英字の作品名。アームが運ぶ箱（crane-flat.tsx）もこれを使う。
+ */
+export function PrizeBox({
+  work,
+  isCollected = false,
+  className = "",
+}: {
+  work: Work;
+  isCollected?: boolean;
+  className?: string;
+}) {
+  return (
+    <span aria-hidden className={`relative block px-1.5 pt-1.5 pb-2 ${className}`}>
+      <span className="absolute inset-0 rounded-[2px] border-2 border-[#141415] bg-white">
+        <span className="absolute top-1 -right-[9px] -bottom-0.5 w-[9px] rounded-r-[2px] border-2 border-l-0 border-[#141415] bg-[#d3cdc1]" />
+      </span>
+      <Image
+        src={work.image.src}
+        alt=""
+        width={1280}
+        height={720}
+        sizes="120px"
+        className="relative block aspect-[4/3] w-full border-[1.5px] border-[#141415] object-cover"
+      />
+      <span className="relative mt-1.5 flex items-center justify-between gap-1">
+        <span className="truncate font-sans text-[8px] font-semibold tracking-[0.08em] text-[#141415]">
+          {prizeLabel(work)}
+        </span>
+        {/* 獲得済みの印。白い箱を崩さないよう、刻印のような小さな線だけにする */}
+        {isCollected && (
+          <svg
+            aria-hidden
+            width="8"
+            height="8"
+            viewBox="0 0 8 8"
+            className="shrink-0 text-[#141415]"
+          >
+            <path
+              d="M1.2 4.2 3.2 6.1 6.8 1.9"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+      </span>
+    </span>
   );
 }

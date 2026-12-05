@@ -57,6 +57,15 @@
   --animate-arm-sway: arm-sway 6s ease-in-out infinite;
   --animate-blink: blink 2.4s ease-in-out infinite;
   --animate-prize-out: prize-out 0.36s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-prize-refill: prize-refill 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+
+  /* UFOキャッチャーで取った景品が、台の奥から補充される */
+  @keyframes prize-refill {
+    from {
+      opacity: 0;
+      transform: translateY(-10px) scale(0.92);
+    }
+  }
 
   /* 獲得カードが取り出し口からせり上がる */
   @keyframes prize-out {
