@@ -304,24 +304,27 @@ export function Room() {
         aria-label="雨の降る深夜の部屋。中央にブラウン管テレビ、左に雨の窓、右に本棚"
       />
 
-      <div ref={optsRef} className={`${s.ui} ${s.opts}`} role="group" aria-label="設定">
-        <button type="button" aria-pressed={rain} onClick={() => rainStore.set(!rain)}>
-          <span className={s.dot} />
-          RAIN
-        </button>
-        <button
-          type="button"
-          aria-pressed={sound}
-          onClick={() => setOption("sound", !sound)}
-        >
-          <span className={s.dot} />
-          SOUND
-        </button>
-        <button type="button" aria-pressed={motion} onClick={toggleMotion}>
-          <span className={s.dot} />
-          MOTION
-        </button>
-      </div>
+      {/* WebGL2 がない画面では部屋を動かさないので、設定は出さない */}
+      {phase !== "nogl" && (
+        <div ref={optsRef} className={`${s.ui} ${s.opts}`} role="group" aria-label="設定">
+          <button type="button" aria-pressed={rain} onClick={() => rainStore.set(!rain)}>
+            <span className={s.dot} />
+            RAIN
+          </button>
+          <button
+            type="button"
+            aria-pressed={sound}
+            onClick={() => setOption("sound", !sound)}
+          >
+            <span className={s.dot} />
+            SOUND
+          </button>
+          <button type="button" aria-pressed={motion} onClick={toggleMotion}>
+            <span className={s.dot} />
+            MOTION
+          </button>
+        </div>
+      )}
 
       <div>
         {HIT_IDS.map((id) => (
