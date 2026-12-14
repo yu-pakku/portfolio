@@ -90,17 +90,81 @@
   letter-spacing: 0.2em;
 }
 
+/*
+ * WebGL2 が使えない端末への案内。部屋の写真を暗くして静止画で敷き、サイトの中身へのリンクを並べる。
+ * 暗くした背景のもっとも明るい所（#3a332a ほど）に対して、本文 #c9ced6 は 7.8:1、リンク #aeb6c2 は 6:1
+ */
 .room-err {
   position: fixed;
   inset: 0;
+  z-index: 10;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 28px;
   padding: 24px;
   text-align: center;
   color: #c9ced6;
   font:
     14px/1.8 var(--font-noto-sans-jp),
     sans-serif;
+  background:
+    linear-gradient(rgba(2, 3, 5, 0.78), rgba(2, 3, 5, 0.78)),
+    url("/room/base.jpg") center / cover no-repeat,
+    #000;
+}
+
+.room-err p {
+  margin: 0;
+  /* スマホ幅で最後の数文字だけが次の行に落ちないよう、行の長さを揃える */
+  text-wrap: balance;
+}
+
+.room-err-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-err-link {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 4px;
+  color: #aeb6c2;
+  letter-spacing: 0.12em;
+  text-decoration: none;
+}
+
+.room-err-link:hover,
+.room-err-link:focus-visible {
+  color: #e3e7ee;
+  outline: none;
+  background: rgba(200, 214, 235, 0.08);
+}
+
+.room-err-link:focus-visible {
+  outline: 1px solid rgba(200, 214, 235, 0.55);
+  outline-offset: 2px;
+}
+
+.room-err-label {
+  font:
+    11px/1 var(--font-dot-gothic),
+    monospace;
+  letter-spacing: 0.16em;
+  color: #e3e7ee;
+}
+
+@media (max-width: 700px) {
+  .room-err-links {
+    grid-template-columns: minmax(0, auto);
+  }
 }
 
 /* 部屋の中の物を押すための、見えないボタン（写真の上に重ねる） */

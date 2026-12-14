@@ -4,8 +4,10 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { DotGothic16 } from "next/font/google";
+import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useOptions } from "@/components/options/options-provider";
+import { mainMenu } from "@/data/menu";
 import { profile } from "@/data/profile";
 import {
   IMAGE_FILES,
@@ -27,6 +29,9 @@ const s = {
   dot: "room-dot",
   load: "room-load",
   err: "room-err",
+  errLinks: "room-err-links",
+  errLink: "room-err-link",
+  errLabel: "room-err-label",
   hit: "room-hit",
   tip: "room-tip",
   tipOn: "room-tip-on",
@@ -379,11 +384,19 @@ export function Room() {
       )}
       {phase === "nogl" && (
         <div className={s.err}>
-          <p>
-            この端末のブラウザでは WebGL2 が使えないため、試作を表示できません。
-            <br />
-            PC の Chrome / Safari / Edge の最新版で開いてください。
-          </p>
+          <p>この端末のブラウザでは、雨の部屋を表示できません。</p>
+          <nav aria-label="サイトの中身">
+            <ul className={s.errLinks}>
+              {mainMenu.map((item) => (
+                <li key={item.href}>
+                  <Link href={item.href} className={s.errLink}>
+                    <span className={s.errLabel}>{item.label}</span>
+                    {item.description}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
         </div>
       )}
     </div>

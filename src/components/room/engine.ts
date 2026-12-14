@@ -476,7 +476,11 @@ export class RoomEngine {
       R.mode = "room";
       R.busy = false;
       this.el.pad.root.style.display = "none";
-      this.hitsDirty = true;
+      // 部屋のボタンを見える状態にしてから、START にフォーカスを戻す。
+      // 枠は :focus-visible のときだけ出るので、マウスで戻った場合は枠が出ない
+      this.placeHits();
+      this.hitsDirty = false;
+      this.el.hits.start.focus({ preventScroll: true });
     });
   }
 
