@@ -1,0 +1,324 @@
+/*
+ * 雨の部屋（/room）の見た目。クラス名は room- で始め、他のページと重ならないようにする。
+ * （このプロジェクトの Turbopack の設定では *.module.css が CSS Modules にならないため、普通の CSS にしている）
+ * 値は試作（room-prototype/index.html）の CSS と同じ。
+ * VOICE: 静かで孤独、でも温かい深夜。説明ではなく空間そのもの
+ * IDEA: 映画のワンシーンとして撮った部屋。UI は部屋の外に置かない
+ * PICTURE: 画面全体が部屋（WebGL）。テレビが主光源
+ * COLOUR and TYPE: 写真そのものの色。文字は小さな白に近い灰色
+ * LAYOUT: 100vw×100dvh。右上に小さな設定だけ
+ */
+
+.room-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  color-scheme: dark;
+}
+
+.room-gl {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  display: block;
+}
+
+.room-ui {
+  position: fixed;
+  font:
+    12px/1 var(--font-noto-sans-jp),
+    system-ui,
+    sans-serif;
+  color: #8a929e;
+  letter-spacing: 0.12em;
+}
+
+.room-opts {
+  top: 14px;
+  right: 14px;
+  display: flex;
+  gap: 6px;
+  z-index: 20;
+}
+
+.room-opts button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.room-opts button:hover,
+.room-opts button:focus-visible {
+  color: #e3e7ee;
+  outline: none;
+}
+
+.room-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #3a404b;
+}
+
+[aria-pressed="true"] .room-dot {
+  background: #9fb6d6;
+  box-shadow: 0 0 6px rgba(159, 182, 214, 0.8);
+}
+
+.room-load {
+  /* 試作ではブラウザ既定の <p> のマージンが位置に効いているので、同じ値を明示する（Tailwind の preflight が 0 にするため） */
+  margin: 1em 0;
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #6b7380;
+  font:
+    13px var(--font-noto-sans-jp),
+    sans-serif;
+  letter-spacing: 0.2em;
+}
+
+.room-err {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: #c9ced6;
+  font:
+    14px/1.8 var(--font-noto-sans-jp),
+    sans-serif;
+}
+
+/* 部屋の中の物を押すための、見えないボタン（写真の上に重ねる） */
+.room-hit {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 4px;
+  z-index: 5;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.room-hit:focus-visible {
+  outline: 1px solid rgba(200, 214, 235, 0.55);
+  outline-offset: 3px;
+}
+
+.room-hit[hidden] {
+  display: none;
+}
+
+.room-tip {
+  /* 試作ではブラウザ既定の <p> のマージンが位置に効いているので、同じ値を明示する（Tailwind の preflight が 0 にするため） */
+  margin: 1em 0;
+  position: fixed;
+  z-index: 6;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  font:
+    11px/1 var(--font-dot-gothic),
+    var(--font-noto-sans-jp),
+    monospace;
+  letter-spacing: 0.14em;
+  color: #cdd3dc;
+  text-shadow:
+    0 1px 3px #000,
+    0 0 8px #000;
+  opacity: 0;
+  transition: opacity 0.2s;
+  white-space: nowrap;
+}
+
+.room-tip-on {
+  opacity: 0.92;
+}
+
+.room-hint {
+  /* 試作ではブラウザ既定の <p> のマージンが位置に効いているので、同じ値を明示する（Tailwind の preflight が 0 にするため） */
+  margin: 1em 0;
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  font:
+    12px/1.9 var(--font-noto-sans-jp),
+    sans-serif;
+  letter-spacing: 0.16em;
+  color: #aeb6c2;
+  text-shadow:
+    0 1px 4px #000,
+    0 0 14px #000;
+  opacity: 0;
+  transition: opacity 1.2s;
+  text-align: center;
+  width: max-content;
+  max-width: calc(100vw - 40px);
+}
+
+.room-hint-on {
+  opacity: 0.85;
+}
+
+.room-hint-top {
+  bottom: auto;
+  top: 20px;
+}
+
+@media (max-width: 700px) {
+  .room-hint {
+    bottom: 36px;
+    font-size: 11px;
+  }
+
+  .room-hint-top {
+    top: 62px;
+  }
+}
+
+/* カセット（飛んでいく間だけ表示する、厚みのある箱） */
+.room-cart {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 4;
+  pointer-events: none;
+  perspective: 900px;
+  display: none;
+}
+
+.room-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-style: preserve-3d;
+}
+
+.room-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+
+.room-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.room-face img.room-face-c {
+  /* 横向きの面は箱より幅が広いので、Tailwind の preflight の max-width: 100% を外す */
+  max-width: none;
+  transform: rotate(90deg);
+  transform-origin: center;
+}
+
+.room-side {
+  position: absolute;
+  background: linear-gradient(90deg, #3a414b, #5c6571 50%, #3a414b);
+}
+
+.room-back {
+  position: absolute;
+  inset: 0;
+  background: #2b3038;
+  border-radius: 3px;
+}
+
+/* テレビに寄ったときに手前にせり上がるゲーム機 */
+.room-pad {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 7;
+  display: none;
+  transform-origin: 0 0;
+}
+
+.room-pad > img:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.room-pad .room-cv {
+  position: absolute;
+  pointer-events: none;
+}
+
+.room-pb {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 3px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.room-pb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.08s;
+}
+
+.room-pb-down::after {
+  opacity: 0.38;
+}
+
+.room-pb:focus-visible {
+  outline: 1px solid rgba(200, 214, 235, 0.6);
+  outline-offset: 3px;
+}
+
+.room-pb-round {
+  border-radius: 50%;
+}
+
+.room-led {
+  position: absolute;
+  width: 1.4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #ffb25a;
+  box-shadow: 0 0 8px 3px rgba(255, 150, 60, 0.6);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* OS の「視差効果を減らす」設定では、文字や影のフェードも止める（試作と同じ） */
+@media (prefers-reduced-motion: reduce) {
+  .room-tip,
+  .room-hint,
+  .room-pb::after {
+    transition: none;
+  }
+}
