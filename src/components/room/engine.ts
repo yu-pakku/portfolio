@@ -1,5 +1,5 @@
 import { RoomAudio, type TvSound } from "./audio";
-import { Camera } from "./camera";
+import { Camera, type Avail } from "./camera";
 import { make2d } from "./canvas";
 import { CartFlight, type FlightElements, type LightRatio } from "./cart-flight";
 import {
@@ -163,6 +163,10 @@ export class RoomEngine {
   private hover: HitItem | null = null;
   private hintKind: HintKind | null = null;
   private hitsDirty = true;
+  /** env(safe-area-inset-bottom) を読むための見えない要素 */
+  private safeProbe: HTMLElement | null = null;
+  /** 部屋に戻ったら START にフォーカスを移す（START が見える状態になるのを待つ） */
+  private focusStartPending = false;
   /** ← → を押している向き（仮のゲーム画面） */
   private hold = 0;
 
@@ -236,9 +240,7 @@ export class RoomEngine {
     this.audio.setEnabled(opts.sound);
     this.bindDom();
     this.initGL();
-    this.cam.layout(innerWidth, innerHeight, devicePixelRatio);
-    this.applyCanvasSize();
-    this.hitsDirty = true;
+    this.relayout();
 
     // PRESS ● START の点滅
     this.intervals.push(
@@ -307,6 +309,40 @@ export class RoomEngine {
     this.gl = gl;
     this.renderer = new Renderer(gl, this.images, this.screen.canvas, this.drops.canvas);
     this.screen.dirty = true;
+  }
+
+  /** 画面の大きさ・見えている範囲から、カメラと canvas を測り直す */
+  private relayout() {
+    this.cam.layout(innerWidth, innerHeight, devicePixelRatio, this.zoomArea());
+    this.applyCanvasSize();
+    this.hitsDirty = true;
+  }
+
+  /**
+   * 縦長で寄ったとき、ブラウン管とゲーム機を置ける範囲（css px）。
+   * 実際に見えている高さ（visualViewport）から、上は右上の設定、下は safe-area と 16px を除く。
+   */
+  private zoomArea(): Avail {
+    // ピンチで拡大している間も配置が変わらないように、拡大率を掛けて元の大きさに戻す
+    const vv = window.visualViewport;
+    const vH = vv ? Math.min(vv.height * vv.scale, innerHeight) : innerHeight;
+    const o = this.el.opts.getBoundingClientRect();
+    const top = o.height > 0 ? o.bottom + 8 : 0;
+    return { top, bottom: vH - this.safeBottom() - 16 };
+  }
+
+  /** env(safe-area-inset-bottom) の px。CSS の値を小さな要素の高さにして読む */
+  private safeBottom(): number {
+    if (!this.safeProbe) {
+      const p = document.createElement("div");
+      p.setAttribute("aria-hidden", "true");
+      p.style.cssText =
+        "position:fixed;left:0;bottom:0;width:0;visibility:hidden;pointer-events:none;height:env(safe-area-inset-bottom,0px)";
+      (this.el.opts.parentElement ?? document.body).appendChild(p);
+      this.cleanups.push(() => p.remove());
+      this.safeProbe = p;
+    }
+    return this.safeProbe.getBoundingClientRect().height;
   }
 
   private applyCanvasSize() {
@@ -450,6 +486,7 @@ export class RoomEngine {
     const pad = this.el.pad;
     R.busy = true;
     R.mode = "zoom";
+    this.focusStartPending = false;
     this.cam.zoomTarget = 1;
     this.audio.muffle(true);
     this.hitsDirty = true;
@@ -478,9 +515,9 @@ export class RoomEngine {
       this.el.pad.root.style.display = "none";
       // 部屋のボタンを見える状態にしてから、START にフォーカスを戻す。
       // 枠は :focus-visible のときだけ出るので、マウスで戻った場合は枠が出ない
+      this.focusStartPending = true;
       this.placeHits();
       this.hitsDirty = false;
-      this.el.hits.start.focus({ preventScroll: true });
     });
   }
 
@@ -615,6 +652,12 @@ export class RoomEngine {
       b.style.width = `${w}px`;
       b.style.height = `${h}px`;
     }
+    // フレームが遅れてカメラがまだ戻りきっていないと、START は隠れていてフォーカスできない。
+    // 見える状態になった最初のときに移す
+    if (this.focusStartPending && !this.el.hits.start.hidden) {
+      this.focusStartPending = false;
+      this.el.hits.start.focus({ preventScroll: true });
+    }
   }
 
   // ---------- イベント ----------
@@ -737,12 +780,14 @@ export class RoomEngine {
     });
 
     // 画面の大きさ・回転
-    this.on(window, "resize", () => {
-      this.cam.layout(innerWidth, innerHeight, devicePixelRatio);
-      this.applyCanvasSize();
+    // Safari の上下のバーの出し入れは visualViewport の resize で届く
+    const relayout = () => {
+      this.relayout();
       this.placePad();
-      this.hitsDirty = true;
-    });
+    };
+    this.on(window, "resize", relayout);
+    if (window.visualViewport) this.on(window.visualViewport, "resize", relayout);
+    if (screen.orientation) this.on(screen.orientation, "change", relayout);
 
     // タブが見えていない間は、フレームと音を止める
     this.on(document, "visibilitychange", () => {

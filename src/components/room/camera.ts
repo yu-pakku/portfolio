@@ -12,6 +12,17 @@ export type Box = { x: number; y: number; w: number; h: number };
 /** 縦長の画面（スマホの縦持ち）か */
 export const isPortrait = (vw: number, vh: number) => vw / vh < 0.8;
 
+/**
+ * 縦長で寄ったとき、ブラウン管とゲーム機を収める範囲（css px、上端と下端）。
+ * 実際に見えている高さ（visualViewport）から、右上の設定と下の safe-area を除いたもの。
+ */
+export type Avail = { top: number; bottom: number };
+
+/** 寄ったときのゲーム機は、部屋の中のゲーム機を少し大きく（PAD_GROW 倍）して描く */
+const PAD_GROW = 1.08;
+/** 大きくしたぶんを、上へ 3 割・下へ 7 割に振り分ける */
+const PAD_GROW_UP = 0.3;
+
 export class Camera {
   /** canvas の大きさ（実画素） */
   width = 1;
@@ -35,8 +46,11 @@ export class Camera {
     return isPortrait(this.vw, this.vh);
   }
 
-  /** 画面の大きさが変わったら測り直す */
-  layout(vw: number, vh: number, devicePixelRatio: number) {
+  /**
+   * 画面の大きさが変わったら測り直す。
+   * avail は縦長で寄ったときに使える範囲（省略時は画面全体）。
+   */
+  layout(vw: number, vh: number, devicePixelRatio: number, avail?: Avail) {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     this.dpr = dpr;
     this.vw = vw;
@@ -74,29 +88,46 @@ export class Camera {
     let cyI: number;
     if (portrait) {
       // スマホ：ブラウン管を画面の幅いっぱいに。ゲーム機は部屋の中の位置のまま少しだけ手前に（二重に見えないように）
-      zs = ((vw * 1.02) / crtW) * dpr;
-      cyI = (CRT[1] + CRT[3]) / 2 - ((top + (crtH * zs) / dpr / 2 - vh / 2) * dpr) / zs;
-      const cs = zs / dpr;
-      const ox = cxI - W / 2 / zs;
+      // ただし、ブラウン管の上端からゲーム機の下端までが、見えている高さに収まらないときは小さくする
+      const padH = PAD[3] - PAD[1];
+      const padW = PAD[2] - PAD[0];
+      const padTopI = PAD[1] - padH * (PAD_GROW - 1) * PAD_GROW_UP;
+      const padBottomI = padTopI + padH * PAD_GROW;
+      const groupH = padBottomI - CRT[1];
+      const aTop = avail?.top ?? 0;
+      const aBottom = avail?.bottom ?? vh;
+      const byWidth = (vw * 1.02) / crtW;
+      const byHeight = Math.max(aBottom - aTop, 1) / groupH;
+      let cs: number;
+      let cx = cxI;
+      if (byHeight < byWidth) {
+        // 高さで決まるとき：まとまりを左右中央、縦は使える範囲の中央に
+        cs = byHeight;
+        const padLI = PAD[0] - (padW * (PAD_GROW - 1)) / 2;
+        const padRI = padLI + padW * PAD_GROW;
+        cx = (Math.min(CRT[0], padLI) + Math.max(CRT[2], padRI)) / 2;
+        cyI = (CRT[1] + padBottomI) / 2 - ((aTop + aBottom) / 2 - vh / 2) / cs;
+      } else {
+        cs = byWidth;
+        // 今までどおりブラウン管の上端を top に。ただしゲーム機が範囲の下にはみ出すなら上げる
+        const crtTop = Math.max(Math.min(top, aBottom - groupH * cs), aTop);
+        cyI = (CRT[1] + CRT[3]) / 2 - (crtTop + (crtH * cs) / 2 - vh / 2) / cs;
+      }
+      zs = cs * dpr;
+      const ox = cx - W / 2 / zs;
       const oy = cyI - H / 2 / zs;
-      const r = {
-        x: (PAD[0] - ox) * cs,
-        y: (PAD[1] - oy) * cs,
-        w: (PAD[2] - PAD[0]) * cs,
-        h: (PAD[3] - PAD[1]) * cs,
-      };
-      const f = 1.08;
       this.padBox = {
-        x: r.x - (r.w * (f - 1)) / 2,
-        y: r.y - r.h * (f - 1) * 0.3,
-        w: r.w * f,
-        h: r.h * f,
+        x: (PAD[0] - ox) * cs - (padW * cs * (PAD_GROW - 1)) / 2,
+        y: (padTopI - oy) * cs,
+        w: padW * cs * PAD_GROW,
+        h: padH * cs * PAD_GROW,
       };
+      this.zoomCam = { s: zs, cx, cy: cyI };
     } else {
       zs = Math.min(aw / crtW, ah / crtH) * dpr;
       cyI = (CRT[1] + CRT[3]) / 2 - (((top + bottom) / 2 - vh / 2) * dpr) / zs;
+      this.zoomCam = { s: zs, cx: cxI, cy: cyI };
     }
-    this.zoomCam = { s: zs, cx: cxI, cy: cyI };
     this.updateMap();
   }
 
