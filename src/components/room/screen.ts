@@ -219,7 +219,14 @@ export class CrtScreen {
       "#5d6676",
       "center",
     );
-    this.osd("◀ ▶ 移動　● つかむ", W / 2, 430, 18, "#8a93a3", "center");
+    this.osd(
+      "◀ ▶ 移動　● つかむ　カセットを押すと部屋へ",
+      W / 2,
+      430,
+      18,
+      "#8a93a3",
+      "center",
+    );
   }
 
   private titleScreen() {

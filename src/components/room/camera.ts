@@ -13,15 +13,15 @@ export type Box = { x: number; y: number; w: number; h: number };
 export const isPortrait = (vw: number, vh: number) => vw / vh < 0.8;
 
 /**
- * 縦長で寄ったとき、ブラウン管とゲーム機を収める範囲（css px、上端と下端）。
- * 実際に見えている高さ（visualViewport）から、右上の設定と下の safe-area を除いたもの。
+ * 縦長で寄ったとき、ブラウン管とゲーム機を置ける範囲（css px、上端と下端）。
+ * 上端は右上の設定の下、下端は実際に見えている高さ（visualViewport）から safe-area と余白を除いたところ。
  */
 export type Avail = { top: number; bottom: number };
 
-/** 寄ったときのゲーム機は、部屋の中のゲーム機を少し大きく（PAD_GROW 倍）して描く */
-const PAD_GROW = 1.08;
-/** 大きくしたぶんを、上へ 3 割・下へ 7 割に振り分ける */
-const PAD_GROW_UP = 0.3;
+/** 縦長で寄ったとき：ゲーム機の幅（画面に対する割合と上限）、ブラウン管とゲーム機の間 */
+const PAD_PORTRAIT_W = 0.98;
+const PAD_PORTRAIT_MAX = 520;
+const TV_PAD_GAP = 10;
 
 export class Camera {
   /** canvas の大きさ（実画素） */
@@ -39,6 +39,8 @@ export class Camera {
   scale = 1;
   /** 寄ったときに、手前のゲーム機を置く場所（css px） */
   padBox: Box = { x: 0, y: 0, w: 0, h: 0 };
+  /** 縦長で寄ったとき、ゲーム機の後ろに敷く暗がりの上端（css px） */
+  shadeTop = 0;
   private roomCam: Cam = { s: 1, cx: 0, cy: 0 };
   private zoomCam: Cam = { s: 1, cx: 0, cy: 0 };
 
@@ -71,62 +73,36 @@ export class Camera {
     };
     // 寄った状態：下に手前のゲーム機、残りの範囲にブラウン管をおさめる（css px で計算）
     const ar = (PAD[2] - PAD[0]) / (PAD[3] - PAD[1]);
-    // PC は手前に大きく引き寄せ、下端を少し画面の外に出す（手元にある感じ）
-    let pw = portrait ? vw * 0.9 : Math.min(vw * 0.4, vh * 0.36 * ar);
-    pw = Math.min(pw, 760);
-    const ph = pw / ar;
-    const pBottom = portrait ? vh * 0.03 : -ph * 0.1;
-    this.padBox = { x: (vw - pw) / 2, y: vh - pBottom - ph, w: pw, h: ph };
-    const top = portrait ? vh * 0.1 : vh * 0.04;
-    const bottom = this.padBox.y - (portrait ? vh * 0.03 : vh * 0.015);
-    const aw = vw * (portrait ? 1 : 0.92);
-    const ah = bottom - top;
     const crtW = CRT[2] - CRT[0];
     const crtH = CRT[3] - CRT[1];
-    const cxI = (CRT[0] + CRT[2]) / 2;
-    let zs: number;
-    let cyI: number;
+    const cx = (CRT[0] + CRT[2]) / 2;
     if (portrait) {
-      // スマホ：ブラウン管を画面の幅いっぱいに。ゲーム機は部屋の中の位置のまま少しだけ手前に（二重に見えないように）
-      // ただし、ブラウン管の上端からゲーム機の下端までが、見えている高さに収まらないときは小さくする
-      const padH = PAD[3] - PAD[1];
-      const padW = PAD[2] - PAD[0];
-      const padTopI = PAD[1] - padH * (PAD_GROW - 1) * PAD_GROW_UP;
-      const padBottomI = padTopI + padH * PAD_GROW;
-      const groupH = padBottomI - CRT[1];
-      const aTop = avail?.top ?? 0;
-      const aBottom = avail?.bottom ?? vh;
-      const byWidth = (vw * 1.02) / crtW;
-      const byHeight = Math.max(aBottom - aTop, 1) / groupH;
-      let cs: number;
-      let cx = cxI;
-      if (byHeight < byWidth) {
-        // 高さで決まるとき：まとまりを左右中央、縦は使える範囲の中央に
-        cs = byHeight;
-        const padLI = PAD[0] - (padW * (PAD_GROW - 1)) / 2;
-        const padRI = padLI + padW * PAD_GROW;
-        cx = (Math.min(CRT[0], padLI) + Math.max(CRT[2], padRI)) / 2;
-        cyI = (CRT[1] + padBottomI) / 2 - ((aTop + aBottom) / 2 - vh / 2) / cs;
-      } else {
-        cs = byWidth;
-        // 今までどおりブラウン管の上端を top に。ただしゲーム機が範囲の下にはみ出すなら上げる
-        const crtTop = Math.max(Math.min(top, aBottom - groupH * cs), aTop);
-        cyI = (CRT[1] + CRT[3]) / 2 - (crtTop + (crtH * cs) / 2 - vh / 2) / cs;
-      }
-      zs = cs * dpr;
-      const ox = cx - W / 2 / zs;
-      const oy = cyI - H / 2 / zs;
-      this.padBox = {
-        x: (PAD[0] - ox) * cs - (padW * cs * (PAD_GROW - 1)) / 2,
-        y: (padTopI - oy) * cs,
-        w: padW * cs * PAD_GROW,
-        h: padH * cs * PAD_GROW,
-      };
-      this.zoomCam = { s: zs, cx, cy: cyI };
+      // スマホ：ブラウン管を上（右上の設定のすぐ下）に、ゲーム機を下に大きく。
+      // ゲーム機の後ろには暗がりを敷き、部屋の中のゲーム機と二重に見えないようにする
+      const top = avail?.top ?? 0;
+      const bottom = avail?.bottom ?? vh;
+      const pw = Math.min(vw * PAD_PORTRAIT_W, PAD_PORTRAIT_MAX);
+      const ph = pw / ar;
+      this.padBox = { x: (vw - pw) / 2, y: bottom - ph, w: pw, h: ph };
+      // ブラウン管は画面の幅いっぱい。ゲーム機と重なるときは小さくして間を空ける
+      const cs = Math.max(
+        Math.min((vw * 1.02) / crtW, (this.padBox.y - TV_PAD_GAP - top) / crtH),
+        0.01,
+      );
+      const cy = (CRT[1] + CRT[3]) / 2 - (top + (crtH * cs) / 2 - vh / 2) / cs;
+      this.zoomCam = { s: cs * dpr, cx, cy };
+      this.shadeTop = top + crtH * cs + 4;
     } else {
-      zs = Math.min(aw / crtW, ah / crtH) * dpr;
-      cyI = (CRT[1] + CRT[3]) / 2 - (((top + bottom) / 2 - vh / 2) * dpr) / zs;
-      this.zoomCam = { s: zs, cx: cxI, cy: cyI };
+      // PC は手前に大きく引き寄せ、下端を少し画面の外に出す（手元にある感じ）
+      const pw = Math.min(vw * 0.4, vh * 0.36 * ar, 760);
+      const ph = pw / ar;
+      this.padBox = { x: (vw - pw) / 2, y: vh + ph * 0.1 - ph, w: pw, h: ph };
+      const top = vh * 0.04;
+      const bottom = this.padBox.y - vh * 0.015;
+      const zs = Math.min((vw * 0.92) / crtW, (bottom - top) / crtH) * dpr;
+      const cy = (CRT[1] + CRT[3]) / 2 - (((top + bottom) / 2 - vh / 2) * dpr) / zs;
+      this.zoomCam = { s: zs, cx, cy };
+      this.shadeTop = vh;
     }
     this.updateMap();
   }

@@ -15,6 +15,21 @@
   overflow: hidden;
   background: #000;
   color-scheme: dark;
+  /* ダブルタップでの拡大を待たずに、すぐ押せるように */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/*
+ * 長押しで文字や画像が選択されたり、拡大鏡・共有メニューが出たりしないように（ゲーム機を押し続けて操作するため）。
+ * /room の要素だけに効かせ、ほかのページには影響させない
+ */
+.room-root,
+.room-root * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
 .room-gl {
@@ -179,6 +194,7 @@
   border-radius: 4px;
   z-index: 5;
   -webkit-tap-highlight-color: transparent;
+  touch-action: none;
 }
 
 .room-hit:focus-visible {
@@ -243,19 +259,10 @@
   opacity: 0.85;
 }
 
-.room-hint-top {
-  bottom: auto;
-  top: 20px;
-}
-
 @media (max-width: 700px) {
   .room-hint {
     bottom: 36px;
     font-size: 11px;
-  }
-
-  .room-hint-top {
-    top: 62px;
   }
 }
 
@@ -320,12 +327,35 @@
   z-index: 7;
   display: none;
   transform-origin: 0 0;
+  container-type: inline-size;
 }
 
 .room-pad > img:first-child {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* 画像は押せる範囲の邪魔をしない（押すのはボタン） */
+.room-pad img {
+  pointer-events: none;
+}
+
+/* 縦長で寄ったとき、ブラウン管の下から画面の下までを暗くする（ゲーム機の後ろ） */
+.room-pad-shade {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(2, 3, 5, 0),
+    rgba(2, 3, 5, 0.88) 38%,
+    rgba(2, 3, 5, 0.96)
+  );
 }
 
 .room-pad .room-cv {
@@ -342,29 +372,30 @@
   cursor: pointer;
   border-radius: 3px;
   -webkit-tap-highlight-color: transparent;
+  touch-action: none;
 }
 
-.room-pb::after {
-  content: "";
+/* 押したときに沈んで見える場所（写真の中の実物のボタン） */
+.room-pv {
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
+  pointer-events: none;
+  border-radius: 3px;
   background: #000;
   opacity: 0;
   transition: opacity 0.08s;
 }
 
-.room-pb-down::after {
+.room-pv-round {
+  border-radius: 50%;
+}
+
+.room-pv-down {
   opacity: 0.38;
 }
 
 .room-pb:focus-visible {
   outline: 1px solid rgba(200, 214, 235, 0.6);
   outline-offset: 3px;
-}
-
-.room-pb-round {
-  border-radius: 50%;
 }
 
 .room-led {
@@ -383,7 +414,7 @@
 @media (prefers-reduced-motion: reduce) {
   .room-tip,
   .room-hint,
-  .room-pb::after {
+  .room-pv {
     transition: none;
   }
 }

@@ -45,11 +45,11 @@ export const initialRoomState = (): RoomState => ({
 
 const KEY_PREFIX = "yuma-portfolio:room:";
 
-export type HintKind = "room" | "pad";
+/** 初回の案内（部屋の中だけ。テレビに寄ったときの操作は、ブラウン管の中の操作説明で伝える） */
+export type HintKind = "room";
 
 export const HINTS: Record<HintKind, string> = {
   room: "棚のソフトを選んで、ゲーム機の ● で始めます",
-  pad: "◀ ▶ 移動　● つかむ　差さっているソフトで部屋へ",
 };
 
 function read(key: string): string | null {

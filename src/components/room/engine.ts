@@ -70,15 +70,20 @@ export type EngineElements = {
   tip: HTMLElement;
   hint: HTMLElement;
   /** 案内の表示・上に出すときのクラス（room.css） */
-  hintClass: { on: string; top: string };
+  hintClass: { on: string };
   tipOnClass: string;
   flight: FlightElements;
   pad: {
     root: HTMLElement;
     led: HTMLElement;
     cv: HTMLImageElement;
+    /** 押せる範囲（ゲーム機全体を4つに分けた区域） */
     buttons: Record<PadKey, HTMLButtonElement>;
+    /** 押したときに沈んで見える場所（写真の中の実物のボタン） */
+    visuals: Record<PadKey, HTMLElement>;
     downClass: string;
+    /** 縦長で寄ったとき、ゲーム機の後ろに敷く暗がり */
+    shade: HTMLElement;
   };
   /** 設定ボタンの入れ物（ここでのキー入力は部屋の操作にしない） */
   opts: HTMLElement;
@@ -111,6 +116,14 @@ const pct = (r: Rect) => ({
   width: `${((r[2] - r[0]) / (PAD[2] - PAD[0])) * 100}%`,
   height: `${((r[3] - r[1]) / (PAD[3] - PAD[1])) * 100}%`,
 });
+/** 押せる範囲：ゲーム機全体を4つに分ける（指で押しやすいように、見た目のボタンより大きく。写真 1x の座標） */
+const PADZ: Record<PadKey, Rect> = {
+  cart: [760, 712, 915, 789],
+  left: [690, 789, 788.5, 905],
+  right: [788.5, 789, 846, 905],
+  start: [846, 789, 985, 905],
+};
+/** 押したときに沈んで見える場所：写真の中の実物のボタン */
 const PADB: Record<PadKey, Rect> = {
   cart: CON_CART,
   left: BTN_L,
@@ -320,15 +333,16 @@ export class RoomEngine {
 
   /**
    * 縦長で寄ったとき、ブラウン管とゲーム機を置ける範囲（css px）。
-   * 実際に見えている高さ（visualViewport）から、上は右上の設定、下は safe-area と 16px を除く。
+   * 実際に見えている高さ（visualViewport）から、上は右上の設定、下は safe-area と 14px を除く。
    */
   private zoomArea(): Avail {
     // ピンチで拡大している間も配置が変わらないように、拡大率を掛けて元の大きさに戻す
     const vv = window.visualViewport;
     const vH = vv ? Math.min(vv.height * vv.scale, innerHeight) : innerHeight;
     const o = this.el.opts.getBoundingClientRect();
-    const top = o.height > 0 ? o.bottom + 8 : 0;
-    return { top, bottom: vH - this.safeBottom() - 16 };
+    // ブラウン管は右上の設定のすぐ下から
+    const top = o.height > 0 ? o.bottom : 0;
+    return { top, bottom: vH - this.safeBottom() - 14 };
   }
 
   /** env(safe-area-inset-bottom) の px。CSS の値を小さな要素の高さにして読む */
@@ -496,7 +510,6 @@ export class RoomEngine {
     this.later(0.55, () => this.staticThen(0.35, "play"));
     this.later(1.35, () => {
       R.busy = false;
-      if (!hintSeen("pad")) this.showHint("pad");
       pad.buttons.start.focus({ preventScroll: true });
     });
   }
@@ -513,6 +526,7 @@ export class RoomEngine {
       R.mode = "room";
       R.busy = false;
       this.el.pad.root.style.display = "none";
+      this.el.pad.shade.style.opacity = "0";
       // 部屋のボタンを見える状態にしてから、START にフォーカスを戻す。
       // 枠は :focus-visible のときだけ出るので、マウスで戻った場合は枠が出ない
       this.focusStartPending = true;
@@ -539,10 +553,14 @@ export class RoomEngine {
     root.style.opacity = String(Math.min(1, cam.zoom * 6));
     const L = this.ratio.con + (Math.max(1, this.ratio.con) - this.ratio.con) * e;
     root.style.filter = `brightness(${L.toFixed(3)}) drop-shadow(0 ${18 * e}px ${30 * e}px rgba(0,0,0,.8))`;
+    // スマホ：ブラウン管の下を暗くして、部屋の中のゲーム機が二重に見えないようにする
+    const shade = this.el.pad.shade;
+    shade.style.top = `${cam.shadeTop}px`;
+    shade.style.opacity = String(cam.portrait ? e : 0);
   }
 
   private pressFx(k: PadKey) {
-    const b = this.el.pad.buttons[k];
+    const b = this.el.pad.visuals[k];
     const down = this.el.pad.downClass;
     b.classList.add(down);
     this.after(110, () => b.classList.remove(down));
@@ -558,7 +576,6 @@ export class RoomEngine {
   private padAction(k: PadKey, down: boolean) {
     const R = this.R;
     if (R.mode !== "zoom" || R.busy) return;
-    if (down) this.seen("pad");
     if (k === "cart") {
       if (down) {
         this.audio.click(true);
@@ -590,7 +607,6 @@ export class RoomEngine {
     const { hint, hintClass } = this.el;
     this.hintKind = kind;
     hint.textContent = HINTS[kind];
-    hint.classList.toggle(hintClass.top, kind === "pad");
     hint.classList.add(hintClass.on);
   }
 
@@ -693,7 +709,13 @@ export class RoomEngine {
     const pad = el.pad;
 
     // ゲーム機のボタンと、差さったカセット・LED の位置
-    for (const k of PAD_KEYS) Object.assign(pad.buttons[k].style, pct(PADB[k]));
+    for (const k of PAD_KEYS) {
+      Object.assign(pad.buttons[k].style, pct(PADZ[k]));
+      Object.assign(pad.visuals[k].style, pct(PADB[k]));
+    }
+    // 押し続けて操作するので、長押しのメニューや選択を出さない
+    this.on(pad.root, "contextmenu", (e) => e.preventDefault());
+    this.on(pad.root, "selectstart", (e) => e.preventDefault());
     Object.assign(pad.cv.style, pct(CON_CART));
     Object.assign(pad.led.style, {
       left: `${((LED[0] - PAD[0]) / (PAD[2] - PAD[0])) * 100}%`,

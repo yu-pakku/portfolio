@@ -5,7 +5,7 @@
 
 import { DotGothic16 } from "next/font/google";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useOptions } from "@/components/options/options-provider";
 import { mainMenu } from "@/data/menu";
 import { profile } from "@/data/profile";
@@ -37,7 +37,6 @@ const s = {
   tipOn: "room-tip-on",
   hint: "room-hint",
   hintOn: "room-hint-on",
-  hintTop: "room-hint-top",
   cart: "room-cart",
   box: "room-box",
   face: "room-face",
@@ -47,8 +46,10 @@ const s = {
   pad: "room-pad",
   cv: "room-cv",
   pb: "room-pb",
-  pbDown: "room-pb-down",
-  pbRound: "room-pb-round",
+  pv: "room-pv",
+  pvDown: "room-pv-down",
+  pvRound: "room-pv-round",
+  padShade: "room-pad-shade",
   led: "room-led",
 } as const;
 
@@ -62,7 +63,7 @@ const dotGothic = DotGothic16({
 
 /** ブラウン管に描く和文。canvas に描く前に、この字を含む書体のファイルを読み込んでおく */
 const CRT_TEXT =
-  "準備中このソフトはまだ遊べませんここにUFOキャッチャーを組み込みます◀▶移動●つかむ抜く";
+  "準備中このソフトはまだ遊べませんここにUFOキャッチャーを組み込みます◀▶移動●つかむカセットを押すと部屋へ抜く";
 
 const PAD_LABELS: Record<PadKey, string> = {
   cart: "部屋に戻る",
@@ -131,6 +132,9 @@ export function Room() {
   const padLedRef = useRef<HTMLSpanElement>(null);
   const padCvRef = useRef<HTMLImageElement>(null);
   const padBtnRefs = useRef<Partial<Record<PadKey, HTMLButtonElement>>>({});
+  const padVisRefs = useRef<Partial<Record<PadKey, HTMLSpanElement>>>({});
+  const padShadeRef = useRef<HTMLDivElement>(null);
+  const padHelpId = useId();
 
   const engineRef = useRef<RoomEngine | null>(null);
   /** エンジンを作るときに渡す、その時点の設定 */
@@ -190,6 +194,8 @@ export function Room() {
         if (cancelled) return;
         const hits = collect(hitRefs.current, HIT_IDS);
         const buttons = collect(padBtnRefs.current, PAD_KEYS);
+        const visuals = collect(padVisRefs.current, PAD_KEYS);
+        const shade = padShadeRef.current;
         const sides = sideRefs.current;
         const els = [
           tipRef.current,
@@ -228,6 +234,8 @@ export function Room() {
         if (
           !hits ||
           !buttons ||
+          !visuals ||
+          !shade ||
           !tip ||
           !hint ||
           !opts ||
@@ -252,10 +260,10 @@ export function Room() {
             hits,
             tip,
             hint,
-            hintClass: { on: s.hintOn, top: s.hintTop },
+            hintClass: { on: s.hintOn },
             tipOnClass: s.tipOn,
             flight: { root, box, faceA, faceC, back, sides: [s0, s1, s2, s3] },
-            pad: { root: pad, led, cv, buttons, downClass: s.pbDown },
+            pad: { root: pad, led, cv, buttons, visuals, downClass: s.pvDown, shade },
             opts,
           },
           {
@@ -362,7 +370,18 @@ export function Room() {
         </div>
       </div>
 
-      <div ref={padRef} className={s.pad} role="group" aria-label="ゲーム機">
+      {/* 縦長で寄ったとき、ゲーム機の後ろを暗くして、部屋の中のゲーム機と二重に見えないようにする */}
+      <div ref={padShadeRef} className={s.padShade} aria-hidden="true" />
+      <div
+        ref={padRef}
+        className={s.pad}
+        role="group"
+        aria-label="ゲーム機"
+        aria-describedby={padHelpId}
+      >
+        <p id={padHelpId} hidden>
+          左右のボタンでアームを動かし、丸いボタンでつかみます。差さっているソフトを押すと部屋に戻ります。
+        </p>
         <img src={assetUrl(IMAGE_FILES.console)} alt="" />
         {PAD_KEYS.map((k) => (
           <button
@@ -372,8 +391,19 @@ export function Room() {
               else delete padBtnRefs.current[k];
             }}
             type="button"
-            className={`${s.pb} ${k === "start" ? s.pbRound : ""}`}
+            className={s.pb}
             aria-label={PAD_LABELS[k]}
+          />
+        ))}
+        {/* 押したときに沈んで見える場所（写真の中の実物のボタン）。押せる範囲とは別 */}
+        {PAD_KEYS.map((k) => (
+          <span
+            key={k}
+            ref={(v) => {
+              if (v) padVisRefs.current[k] = v;
+              else delete padVisRefs.current[k];
+            }}
+            className={`${s.pv} ${k === "start" ? s.pvRound : ""}`}
           />
         ))}
         <img ref={padCvRef} className={s.cv} alt="" src={conviewUrl(0)} />
