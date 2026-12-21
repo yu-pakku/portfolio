@@ -56,6 +56,30 @@ export const EXPOSURE = 0.35;
 /** 部屋でこの秒数だけ操作がないと、テレビが放送休止（カラーバー）になる */
 export const IDLE_SEC = 75;
 
+/**
+ * ブラウン管のノイズ演出。画面が映っている間（title・play・bars・nosignal）、この間隔（ms）でランダムに起こす。
+ * 最初の1回は GLITCH_FIRST ms 後。演出中（busy）や映っていない間は、そこから GLITCH_WAIT ms は待つ
+ */
+export const GLITCH_INTERVAL = { min: 3500, max: 9000 } as const;
+export const GLITCH_FIRST = 4000;
+export const GLITCH_WAIT = 2500;
+
+/**
+ * 1回のノイズの中身と、選ばれる割合（合計 1）
+ * - colorSplit：色ずれ明滅（約 0.28 秒）
+ * - zap：ビリッ（約 0.15 秒。ときどき2回続く）
+ * - burst：短い乱れを 3〜5 回続ける（中に細い裂けと強い一撃を混ぜる）
+ * - tear：細い裂け（約 0.16 秒）
+ * - strong：強いビリッ（約 0.2 秒、白い線2本）
+ */
+export const GLITCH_MIX = {
+  colorSplit: 0.15,
+  zap: 0.22,
+  burst: 0.3,
+  tear: 0.18,
+  strong: 0.15,
+} as const;
+
 /** 素材の読み込み順。番号は engine.ts の Images で名前を付けて使う */
 export const IMAGE_FILES = {
   base: "base.jpg",

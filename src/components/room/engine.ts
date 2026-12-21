@@ -27,6 +27,7 @@ import {
 } from "./constants";
 import { WindowDrops } from "./drops";
 import { Dust } from "./dust";
+import { Glitch } from "./glitch";
 import { Renderer } from "./renderer";
 import {
   HINTS,
@@ -131,6 +132,14 @@ const PADB: Record<PadKey, Rect> = {
   start: BTN_START,
 };
 
+/** ノイズ演出を起こす画面の状態 */
+const GLITCH_STATES: ReadonlySet<ScreenState> = new Set([
+  "title",
+  "play",
+  "bars",
+  "nosignal",
+]);
+
 /** テレビの状態 → 音 */
 const TV_SOUND: Record<ScreenState, TvSound> = {
   off: "off",
@@ -152,6 +161,11 @@ export class RoomEngine {
   private readonly screen: CrtScreen;
   private readonly drops = new WindowDrops();
   private readonly dust = new Dust();
+  /** ブラウン管のノイズ演出（予約した乱れの片付けは this.after に任せる） */
+  private readonly glitch = new Glitch({
+    after: (ms, fn) => this.after(ms, fn),
+    zap: (sec, strong) => this.audio.zap(sec, strong),
+  });
   private readonly weather: Weather;
   private readonly flight: CartFlight;
   private readonly R = initialRoomState();
@@ -180,6 +194,10 @@ export class RoomEngine {
   private safeProbe: HTMLElement | null = null;
   /** 部屋に戻ったら START にフォーカスを移す（START が見える状態になるのを待つ） */
   private focusStartPending = false;
+  /** タッチで押し始めた部屋のボタン（離したときに同じなら動かす） */
+  private touchHit: HitId | null = null;
+  /** タッチで部屋のボタンを動かした時刻（直後の click を無視する） */
+  private touchActAt = -Infinity;
   /** ← → を押している向き（仮のゲーム画面） */
   private hold = 0;
 
@@ -700,6 +718,14 @@ export class RoomEngine {
     this.cleanups.push(() => target.removeEventListener(type, fn, opts));
   }
 
+  /**
+   * touchstart の既定の動作（長押しの拡大鏡・選択など）を止める。
+   * pointer の処理には影響しない。passive: false でないと止められない
+   */
+  private noTouchDefault(b: HTMLElement) {
+    this.on(b, "touchstart", (e) => e.preventDefault(), { passive: false });
+  }
+
   private inOpts(t: EventTarget | null) {
     return t instanceof Node && this.el.opts.contains(t);
   }
@@ -723,6 +749,7 @@ export class RoomEngine {
     });
     for (const k of PAD_KEYS) {
       const b = pad.buttons[k];
+      this.noTouchDefault(b);
       this.on(b, "pointerdown", (e) => {
         e.preventDefault();
         this.padAction(k, true);
@@ -747,7 +774,28 @@ export class RoomEngine {
     for (const it of this.items) {
       const b = el.hits[it.id];
       b.setAttribute("aria-label", it.label());
-      this.on(b, "click", () => it.act());
+      // タッチは touchstart の既定の動作を止める（拡大鏡を出さない）ので click が届かない。
+      // 指を離したときに、押したのと同じボタンの上なら動かす。マウス・キーボード・読み上げは click のまま
+      this.noTouchDefault(b);
+      this.on(b, "pointerdown", (e) => {
+        if (e instanceof PointerEvent && e.pointerType === "touch") this.touchHit = it.id;
+      });
+      this.on(b, "pointercancel", () => {
+        this.touchHit = null;
+      });
+      this.on(b, "pointerup", (e) => {
+        if (!(e instanceof PointerEvent) || e.pointerType !== "touch") return;
+        const same = this.touchHit === it.id;
+        this.touchHit = null;
+        if (!same) return;
+        this.touchActAt = performance.now();
+        it.act();
+      });
+      this.on(b, "click", () => {
+        // 指で動かした直後に、ブラウザが click も出した場合は二重に動かさない
+        if (performance.now() - this.touchActAt < 600) return;
+        it.act();
+      });
       this.on(b, "pointerenter", () => {
         this.hover = it;
       });
@@ -761,6 +809,10 @@ export class RoomEngine {
         if (this.hover === it) this.hover = null;
       });
     }
+
+    // 指を離したときも、音を動かすきっかけにする（タッチでは pointerdown がきっかけにならないブラウザがあるため）
+    for (const ev of ["pointerup", "touchend"] as const)
+      this.on(window, ev, () => this.audio.userGesture(), { passive: true });
 
     // 操作があれば放送休止から戻る（設定ボタンの操作は除く）。音を動かすきっかけにもする
     for (const ev of ["pointerdown", "keydown", "wheel"] as const)
@@ -888,7 +940,16 @@ export class RoomEngine {
     // 画面の明るさに、ゆっくり追いつく
     this.k += (screen.kTarget - this.k) * Math.min(1, dt * 5);
     this.screenOn += (screen.onTarget - this.screenOn) * Math.min(1, dt * 8);
-    const flick = motion ? 1 + 0.018 * Math.sin(t * 61) * Math.sin(t * 2.3) : 1;
+    // ブラウン管のノイズ演出：画面が映っていて、演出中でなく、MOTION がオンのときだけ
+    const glitch = this.glitch;
+    glitch.step(now, motion && !R.busy && GLITCH_STATES.has(screen.state));
+    // 部屋の光もわずかにちらつかせる（ノイズの間は乱れを足す）
+    const gEnv = glitch.envelope(now);
+    const flick = motion
+      ? 1 +
+        0.018 * Math.sin(t * 61) * Math.sin(t * 2.3) +
+        gEnv * (Math.random() - 0.5) * 0.3
+      : 1;
     if (motion) {
       this.drops.step(dt);
       this.weather.step(dt, now / 1000);
@@ -947,6 +1008,12 @@ export class RoomEngine {
       rain: this.rain ? 1 : 0,
       sway: motion ? 1 : 0,
       tint: screen.tint,
+      glitch: {
+        type: glitch.type,
+        p: glitch.progress(now),
+        seed: glitch.seed,
+        amp: glitch.amp,
+      },
       empty: this.emptyArr,
       slotRects: this.slotRects,
       slotEmpty: this.slotEmptyCur,

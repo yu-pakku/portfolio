@@ -525,6 +525,41 @@ export class RoomAudio {
     this.tone(t, 700, 380, 0.02, 0.018, tvb);
   }
 
+  /** 画面のノイズ演出：電気がはぜる「ビリッ」（はぜる音と、短いうなり） */
+  zap(dur: number, strong: boolean) {
+    if (!this.ok()) return;
+    const ac = this.ac!;
+    const tvb = this.tvb!;
+    const t = ac.currentTime + 0.005;
+    const n = Math.max(2, Math.round(dur * (strong ? 40 : 26)));
+    for (let i = 0; i < n; i++)
+      this.burst(
+        t + Math.random() * dur,
+        0.003 + Math.random() * 0.006,
+        "highpass",
+        2200 + Math.random() * 2600,
+        0.8,
+        (strong ? 0.03 : 0.018) * (0.4 + Math.random()),
+        tvb,
+      );
+    const o = ac.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.value = 120;
+    const f = ac.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = 1800;
+    f.Q.value = 1.2;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(strong ? 0.03 : 0.018, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f);
+    f.connect(g);
+    g.connect(tvb);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+
   /** カセットが抜ける：ばねの「カシャ」と、すべる音 */
   eject() {
     if (!this.ok()) return;

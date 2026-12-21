@@ -36,6 +36,8 @@ export type RoomUniforms = {
   rain: number;
   sway: number;
   tint: readonly number[];
+  /** 画面のノイズ演出：種類（0 = なし）・進み具合 0..1・乱数の種・強さ */
+  glitch: { type: number; p: number; seed: number; amp: number };
   empty: Float32Array;
   slotRects: Float32Array;
   slotEmpty: number;
@@ -192,6 +194,10 @@ export class Renderer {
     gl.uniform1f(L("uRain"), u.rain);
     gl.uniform1f(L("uSway"), u.sway);
     gl.uniform3fv(L("uTint"), u.tint);
+    gl.uniform1f(L("uGlitch"), u.glitch.type);
+    gl.uniform1f(L("uGP"), u.glitch.p);
+    gl.uniform1f(L("uGS"), u.glitch.seed);
+    gl.uniform1f(L("uGI"), u.glitch.amp);
     gl.uniform1fv(L("uEmpty"), u.empty);
     gl.uniform4fv(L("uSlot"), u.slotRects);
     gl.uniform1f(L("uSlotEmpty"), u.slotEmpty);

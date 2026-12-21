@@ -20,6 +20,7 @@ uniform float uLed;          // 電源ランプ（1 = 写真のまま、0 = 消�
 uniform vec4 uMap;          // 画面の画素 → 画像の画素（1672×941 基準）
 uniform vec2 uRes;
 uniform float uT,uK,uScreenOn,uExp,uFlash,uRain,uSway,uLines,uMaskAmt;
+uniform float uGlitch, uGP, uGS, uGI;   // 画面のノイズ演出：種類（0 = なし、4〜6）、進み具合 0..1、乱数の種、強さ
 uniform vec3 uTint;
 uniform vec4 uCar;          // x: 位置(0..1)  y: 向き  z: 強さ  w: 種類
 const vec2 IMG = vec2(1672.,941.);
@@ -116,7 +117,31 @@ void main(){
     float corner = 1. - smoothstep(.86,.98, length(max(e - vec2(.86,.84), 0.))/0.16);
     float inside = box*corner;
     float ca = .0016;
-    vec3 em = vec3(texture(uScreen, q+vec2(ca,0.)).r, texture(uScreen, q).g, texture(uScreen, q-vec2(ca,0.)).b);
+    // ノイズ演出：映像の座標をずらし、雑音・明るさの乱れを足す（試作の種類 4・5・6 だけ）
+    vec2 gq = q; float gNoise = 0., gBright = 0., gca = 0.;
+    if(uGlitch > .5){
+      float env = sin(3.14159*clamp(uGP,0.,1.));
+      float tick = floor(uGP*14.);
+      if(uGlitch < 4.5){            // 4 色ずれ明滅：色が左右に割れ、明るさがちらつく
+        gca = env*.014*(.4 + hash(vec2(tick, uGS)));
+        gBright = env*(hash(vec2(tick, uGS + 2.)) - .5)*.7;
+        gq.x += env*.005*sin(q.y*90. + uGS*10. + tick);
+      } else {                      // 5 ビリッ：全体が細かく震え、白い線が走る（uGI = 強さ。6 は細い裂けも加える）
+        float k2 = env*uGI;
+        gq.x += k2*.014*(hash(vec2(floor(q.y*70.), tick + uGS)) - .5);
+        float ly = hash(vec2(uGS, 9.)), ly2 = hash(vec2(uGS, 4.));
+        gBright = k2*(exp(-pow((q.y - ly)*140., 2.))*1.4 + (uGI > 1.5 ? exp(-pow((q.y - ly2)*220., 2.))*.9 : 0.));
+        gNoise = env*.14*min(uGI, 1.3);
+        if(uGlitch > 5.5){
+          float band = floor(q.y*40. + uGS*5.);
+          float on = step(.78, hash(vec2(band, uGS + tick*.21)));
+          gq.x += env*on*.03*(hash(vec2(band, uGS*2.)) - .5)*2.;
+        }
+      }
+    }
+    vec3 em = vec3(texture(uScreen, gq+vec2(ca+gca,0.)).r, texture(uScreen, gq).g, texture(uScreen, gq-vec2(ca+gca,0.)).b);
+    if(gNoise > 0.) em = mix(em, vec3(hash(fc*.37 + uT*91.7)), clamp(gNoise,0.,1.));
+    em *= max(0., 1. + gBright);
     float scan = .8 + .2*sin(q.y*uLines*3.14159);
     float tri = mod(floor(fc.x), 3.);
     vec3 mask = mix(vec3(1.), tri < 1. ? vec3(1.,.86,.86) : tri < 2. ? vec3(.86,1.,.86) : vec3(.86,.86,1.), uMaskAmt);

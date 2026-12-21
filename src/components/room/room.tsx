@@ -150,16 +150,29 @@ export function Room() {
     engineRef.current?.setSound(sound);
   }, [sound]);
 
-  // /room の間だけ、ページ全体を黒くしてスクロールさせない（他のページに影響を出さない）
+  // /room の間だけ、ページ全体を黒くしてスクロールさせない。
+  // 長押しで拡大鏡・選択・メニューが出ないように、html と body の選択も止める（離れたら元に戻す）
   useEffect(() => {
-    const html = document.documentElement;
-    const body = document.body;
-    const prev = [html.style.overflow, html.style.background, body.style.overflow];
-    html.style.overflow = "hidden";
-    html.style.background = "#000";
-    body.style.overflow = "hidden";
+    const html = document.documentElement.style;
+    const body = document.body.style;
+    const noSelect = [
+      ["-webkit-user-select", "none"],
+      ["user-select", "none"],
+      ["-webkit-touch-callout", "none"],
+    ] as const;
+    const set: (readonly [CSSStyleDeclaration, string, string])[] = [
+      [html, "overflow", "hidden"],
+      [html, "background", "#000"],
+      [body, "overflow", "hidden"],
+      ...noSelect.flatMap(([p, v]) => [[html, p, v] as const, [body, p, v] as const]),
+    ];
+    const prev = set.map(([st, p]) => st.getPropertyValue(p));
+    for (const [st, p, v] of set) st.setProperty(p, v);
     return () => {
-      [html.style.overflow, html.style.background, body.style.overflow] = prev;
+      set.forEach(([st, p], i) => {
+        if (prev[i]) st.setProperty(p, prev[i]);
+        else st.removeProperty(p);
+      });
     };
   }, []);
 
