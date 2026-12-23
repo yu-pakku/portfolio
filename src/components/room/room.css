@@ -197,9 +197,22 @@
   touch-action: none;
 }
 
+/* フォーカスの枠は、押せる範囲ではなく写真の中の実物の範囲に出す（位置は engine.ts が --fx など で渡す） */
 .room-hit:focus-visible {
+  outline: none;
+}
+
+.room-hit:focus-visible::after {
+  content: "";
+  position: absolute;
+  left: var(--fx, 0);
+  top: var(--fy, 0);
+  width: var(--fw, 100%);
+  height: var(--fh, 100%);
+  border-radius: 4px;
   outline: 1px solid rgba(200, 214, 235, 0.55);
   outline-offset: 3px;
+  pointer-events: none;
 }
 
 .room-hit[hidden] {
@@ -375,11 +388,18 @@
   touch-action: none;
 }
 
-/* 押したときに沈んで見える場所（写真の中の実物のボタン） */
+/* 写真の中の実物のボタン。押したときに沈んで見える（::before）。フォーカスの枠もここに出す */
 .room-pv {
   position: absolute;
   pointer-events: none;
   border-radius: 3px;
+}
+
+.room-pv::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: #000;
   opacity: 0;
   transition: opacity 0.08s;
@@ -389,11 +409,19 @@
   border-radius: 50%;
 }
 
-.room-pv-down {
+.room-pv-down::before {
   opacity: 0.38;
 }
 
+/* 押せる区域には枠を出さず、対応する実物のボタンに出す（丸いボタンは丸い枠） */
 .room-pb:focus-visible {
+  outline: none;
+}
+
+.room-pad:has(.room-pb[data-key="cart"]:focus-visible) .room-pv[data-key="cart"],
+.room-pad:has(.room-pb[data-key="left"]:focus-visible) .room-pv[data-key="left"],
+.room-pad:has(.room-pb[data-key="right"]:focus-visible) .room-pv[data-key="right"],
+.room-pad:has(.room-pb[data-key="start"]:focus-visible) .room-pv[data-key="start"] {
   outline: 1px solid rgba(200, 214, 235, 0.6);
   outline-offset: 3px;
 }
@@ -414,7 +442,7 @@
 @media (prefers-reduced-motion: reduce) {
   .room-tip,
   .room-hint,
-  .room-pv {
+  .room-pv::before {
     transition: none;
   }
 }

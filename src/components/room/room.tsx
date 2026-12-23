@@ -405,6 +405,7 @@ export function Room() {
             }}
             type="button"
             className={s.pb}
+            data-key={k}
             aria-label={PAD_LABELS[k]}
           />
         ))}
@@ -417,6 +418,7 @@ export function Room() {
               else delete padVisRefs.current[k];
             }}
             className={`${s.pv} ${k === "start" ? s.pvRound : ""}`}
+            data-key={k}
           />
         ))}
         <img ref={padCvRef} className={s.cv} alt="" src={conviewUrl(0)} />

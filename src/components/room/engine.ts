@@ -194,6 +194,14 @@ export class RoomEngine {
   private safeProbe: HTMLElement | null = null;
   /** 部屋に戻ったら START にフォーカスを移す（START が見える状態になるのを待つ） */
   private focusStartPending = false;
+  /**
+   * 最後の操作がキーボードだったか（pointerdown で false、keydown で true）。
+   * 寄る・戻るときのフォーカス移動はキーボードのときだけ行う。
+   * 指の操作は touchstart の既定の動作を止めているため、iPhone の Safari は
+   * プログラムからの focus() をキーボード操作として扱い、枠を出してしまう。
+   * 初期値は true（ポインターを使わない読み上げの操作でもフォーカスを移すため）
+   */
+  private keyboardInput = true;
   /** タッチで押し始めた部屋のボタン（離したときに同じなら動かす） */
   private touchHit: HitId | null = null;
   /** タッチで部屋のボタンを動かした時刻（直後の click を無視する） */
@@ -528,7 +536,7 @@ export class RoomEngine {
     this.later(0.55, () => this.staticThen(0.35, "play"));
     this.later(1.35, () => {
       R.busy = false;
-      pad.buttons.start.focus({ preventScroll: true });
+      if (this.keyboardInput) pad.buttons.start.focus({ preventScroll: true });
     });
   }
 
@@ -545,9 +553,9 @@ export class RoomEngine {
       R.busy = false;
       this.el.pad.root.style.display = "none";
       this.el.pad.shade.style.opacity = "0";
-      // 部屋のボタンを見える状態にしてから、START にフォーカスを戻す。
-      // 枠は :focus-visible のときだけ出るので、マウスで戻った場合は枠が出ない
-      this.focusStartPending = true;
+      // キーボードで戻ったときだけ、部屋のボタンを見える状態にしてから START にフォーカスを戻す
+      // （指やマウスで戻ったときは移さない。移すと iPhone の Safari では枠が出る）
+      this.focusStartPending = this.keyboardInput;
       this.placeHits();
       this.hitsDirty = false;
     });
@@ -685,6 +693,11 @@ export class RoomEngine {
       b.style.top = `${cy - h / 2}px`;
       b.style.width = `${w}px`;
       b.style.height = `${h}px`;
+      // フォーカスの枠は、押せる範囲（最低の大きさまで広げたもの）ではなく、写真の中の実物の範囲に出す
+      b.style.setProperty("--fx", `${x0 - (cx - w / 2)}px`);
+      b.style.setProperty("--fy", `${y0 - (cy - h / 2)}px`);
+      b.style.setProperty("--fw", `${x1 - x0}px`);
+      b.style.setProperty("--fh", `${y1 - y0}px`);
     }
     // フレームが遅れてカメラがまだ戻りきっていないと、START は隠れていてフォーカスできない。
     // 見える状態になった最初のときに移す
@@ -809,6 +822,26 @@ export class RoomEngine {
         if (this.hover === it) this.hover = null;
       });
     }
+
+    // 最後の操作がキーボードかポインターか（寄る・戻るときにフォーカスを移すかどうかに使う）。
+    // 各ボタンの処理より先に記録するため、capture で受ける
+    const input = { capture: true, passive: true };
+    this.on(
+      window,
+      "pointerdown",
+      () => {
+        this.keyboardInput = false;
+      },
+      input,
+    );
+    this.on(
+      window,
+      "keydown",
+      () => {
+        this.keyboardInput = true;
+      },
+      input,
+    );
 
     // 指を離したときも、音を動かすきっかけにする（タッチでは pointerdown がきっかけにならないブラウザがあるため）
     for (const ev of ["pointerup", "touchend"] as const)
