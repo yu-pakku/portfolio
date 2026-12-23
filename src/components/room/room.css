@@ -1,0 +1,448 @@
+/*
+ * 雨の部屋（/room）の見た目。クラス名は room- で始め、他のページと重ならないようにする。
+ * （このプロジェクトの Turbopack の設定では *.module.css が CSS Modules にならないため、普通の CSS にしている）
+ * 値は試作（room-prototype/index.html）の CSS と同じ。
+ * VOICE: 静かで孤独、でも温かい深夜。説明ではなく空間そのもの
+ * IDEA: 映画のワンシーンとして撮った部屋。UI は部屋の外に置かない
+ * PICTURE: 画面全体が部屋（WebGL）。テレビが主光源
+ * COLOUR and TYPE: 写真そのものの色。文字は小さな白に近い灰色
+ * LAYOUT: 100vw×100dvh。右上に小さな設定だけ
+ */
+
+.room-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  color-scheme: dark;
+  /* ダブルタップでの拡大を待たずに、すぐ押せるように */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/*
+ * 長押しで文字や画像が選択されたり、拡大鏡・共有メニューが出たりしないように（ゲーム機を押し続けて操作するため）。
+ * /room の要素だけに効かせ、ほかのページには影響させない
+ */
+.room-root,
+.room-root * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+.room-gl {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  display: block;
+}
+
+.room-ui {
+  position: fixed;
+  font:
+    12px/1 var(--font-noto-sans-jp),
+    system-ui,
+    sans-serif;
+  color: #8a929e;
+  letter-spacing: 0.12em;
+}
+
+.room-opts {
+  /* viewport-fit=cover なので、ノッチやホームバーにかからないように safe-area ぶんずらす */
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  display: flex;
+  gap: 6px;
+  z-index: 20;
+}
+
+.room-opts button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.room-opts button:hover,
+.room-opts button:focus-visible {
+  color: #e3e7ee;
+  outline: none;
+}
+
+.room-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #3a404b;
+}
+
+[aria-pressed="true"] .room-dot {
+  background: #9fb6d6;
+  box-shadow: 0 0 6px rgba(159, 182, 214, 0.8);
+}
+
+.room-load {
+  /* 試作ではブラウザ既定の <p> のマージンが位置に効いているので、同じ値を明示する（Tailwind の preflight が 0 にするため） */
+  margin: 1em 0;
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #6b7380;
+  font:
+    13px var(--font-noto-sans-jp),
+    sans-serif;
+  letter-spacing: 0.2em;
+}
+
+/*
+ * WebGL2 が使えない端末への案内。部屋の写真を暗くして静止画で敷き、サイトの中身へのリンクを並べる。
+ * 暗くした背景のもっとも明るい所（#3a332a ほど）に対して、本文 #c9ced6 は 7.8:1、リンク #aeb6c2 は 6:1
+ */
+.room-err {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 28px;
+  padding: 24px;
+  text-align: center;
+  color: #c9ced6;
+  font:
+    14px/1.8 var(--font-noto-sans-jp),
+    sans-serif;
+  background:
+    linear-gradient(rgba(2, 3, 5, 0.78), rgba(2, 3, 5, 0.78)),
+    url("/room/base.jpg") center / cover no-repeat,
+    #000;
+}
+
+.room-err p {
+  margin: 0;
+  /* スマホ幅で最後の数文字だけが次の行に落ちないよう、行の長さを揃える */
+  text-wrap: balance;
+}
+
+.room-err-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-err-link {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 4px;
+  color: #aeb6c2;
+  letter-spacing: 0.12em;
+  text-decoration: none;
+}
+
+.room-err-link:hover,
+.room-err-link:focus-visible {
+  color: #e3e7ee;
+  outline: none;
+  background: rgba(200, 214, 235, 0.08);
+}
+
+.room-err-link:focus-visible {
+  outline: 1px solid rgba(200, 214, 235, 0.55);
+  outline-offset: 2px;
+}
+
+.room-err-label {
+  font:
+    11px/1 var(--font-dot-gothic),
+    monospace;
+  letter-spacing: 0.16em;
+  color: #e3e7ee;
+}
+
+@media (max-width: 700px) {
+  .room-err-links {
+    grid-template-columns: minmax(0, auto);
+  }
+}
+
+/* 部屋の中の物を押すための、見えないボタン（写真の上に重ねる） */
+.room-hit {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 4px;
+  z-index: 5;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+
+/* フォーカスの枠は、押せる範囲ではなく写真の中の実物の範囲に出す（位置は engine.ts が --fx など で渡す） */
+.room-hit:focus-visible {
+  outline: none;
+}
+
+.room-hit:focus-visible::after {
+  content: "";
+  position: absolute;
+  left: var(--fx, 0);
+  top: var(--fy, 0);
+  width: var(--fw, 100%);
+  height: var(--fh, 100%);
+  border-radius: 4px;
+  outline: 1px solid rgba(200, 214, 235, 0.55);
+  outline-offset: 3px;
+  pointer-events: none;
+}
+
+.room-hit[hidden] {
+  display: none;
+}
+
+.room-tip {
+  /* 試作ではブラウザ既定の <p> のマージンが位置に効いているので、同じ値を明示する（Tailwind の preflight が 0 にするため） */
+  margin: 1em 0;
+  position: fixed;
+  z-index: 6;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  font:
+    11px/1 var(--font-dot-gothic),
+    var(--font-noto-sans-jp),
+    monospace;
+  letter-spacing: 0.14em;
+  color: #cdd3dc;
+  text-shadow:
+    0 1px 3px #000,
+    0 0 8px #000;
+  opacity: 0;
+  transition: opacity 0.2s;
+  white-space: nowrap;
+}
+
+.room-tip-on {
+  opacity: 0.92;
+}
+
+.room-hint {
+  /* 試作ではブラウザ既定の <p> のマージンが位置に効いているので、同じ値を明示する（Tailwind の preflight が 0 にするため） */
+  margin: 1em 0;
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  font:
+    12px/1.9 var(--font-noto-sans-jp),
+    sans-serif;
+  letter-spacing: 0.16em;
+  color: #aeb6c2;
+  text-shadow:
+    0 1px 4px #000,
+    0 0 14px #000;
+  opacity: 0;
+  transition: opacity 1.2s;
+  text-align: center;
+  width: max-content;
+  max-width: calc(100vw - 40px);
+}
+
+.room-hint-on {
+  opacity: 0.85;
+}
+
+@media (max-width: 700px) {
+  .room-hint {
+    bottom: 36px;
+    font-size: 11px;
+  }
+}
+
+/* カセット（飛んでいく間だけ表示する、厚みのある箱） */
+.room-cart {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 4;
+  pointer-events: none;
+  perspective: 900px;
+  display: none;
+}
+
+.room-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-style: preserve-3d;
+}
+
+.room-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+
+.room-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.room-face img.room-face-c {
+  /* 横向きの面は箱より幅が広いので、Tailwind の preflight の max-width: 100% を外す */
+  max-width: none;
+  transform: rotate(90deg);
+  transform-origin: center;
+}
+
+.room-side {
+  position: absolute;
+  background: linear-gradient(90deg, #3a414b, #5c6571 50%, #3a414b);
+}
+
+.room-back {
+  position: absolute;
+  inset: 0;
+  background: #2b3038;
+  border-radius: 3px;
+}
+
+/* テレビに寄ったときに手前にせり上がるゲーム機 */
+.room-pad {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 7;
+  display: none;
+  transform-origin: 0 0;
+  container-type: inline-size;
+}
+
+.room-pad > img:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 画像は押せる範囲の邪魔をしない（押すのはボタン） */
+.room-pad img {
+  pointer-events: none;
+}
+
+/* 縦長で寄ったとき、ブラウン管の下から画面の下までを暗くする（ゲーム機の後ろ） */
+.room-pad-shade {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(2, 3, 5, 0),
+    rgba(2, 3, 5, 0.88) 38%,
+    rgba(2, 3, 5, 0.96)
+  );
+}
+
+.room-pad .room-cv {
+  position: absolute;
+  pointer-events: none;
+}
+
+.room-pb {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 3px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+
+/* 写真の中の実物のボタン。押したときに沈んで見える（::before）。フォーカスの枠もここに出す */
+.room-pv {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 3px;
+}
+
+.room-pv::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.08s;
+}
+
+.room-pv-round {
+  border-radius: 50%;
+}
+
+.room-pv-down::before {
+  opacity: 0.38;
+}
+
+/* 押せる区域には枠を出さず、対応する実物のボタンに出す（丸いボタンは丸い枠） */
+.room-pb:focus-visible {
+  outline: none;
+}
+
+.room-pad:has(.room-pb[data-key="cart"]:focus-visible) .room-pv[data-key="cart"],
+.room-pad:has(.room-pb[data-key="left"]:focus-visible) .room-pv[data-key="left"],
+.room-pad:has(.room-pb[data-key="right"]:focus-visible) .room-pv[data-key="right"],
+.room-pad:has(.room-pb[data-key="start"]:focus-visible) .room-pv[data-key="start"] {
+  outline: 1px solid rgba(200, 214, 235, 0.6);
+  outline-offset: 3px;
+}
+
+.room-led {
+  position: absolute;
+  width: 1.4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #ffb25a;
+  box-shadow: 0 0 8px 3px rgba(255, 150, 60, 0.6);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* OS の「視差効果を減らす」設定では、文字や影のフェードも止める（試作と同じ） */
+@media (prefers-reduced-motion: reduce) {
+  .room-tip,
+  .room-hint,
+  .room-pv::before {
+    transition: none;
+  }
+}

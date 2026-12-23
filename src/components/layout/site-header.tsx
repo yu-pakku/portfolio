@@ -7,6 +7,9 @@ import { useSound } from "@/components/options/options-provider";
 import { mainMenu } from "@/data/menu";
 import { profile } from "@/data/profile";
 
+/** 共通ヘッダーを出さないページ */
+const ROOM_PATH = "/room";
+
 type ScreenLabel = {
   /** スマホ幅では省く部分 */
   prefix?: string;
@@ -32,6 +35,9 @@ export function SiteHeader() {
   const pathname = usePathname();
   const label = getScreenLabel(pathname);
   const play = useSound();
+
+  // 雨の部屋は画面全体が部屋なので、共通ヘッダーを出さない
+  if (pathname === ROOM_PATH) return null;
 
   return (
     <header
